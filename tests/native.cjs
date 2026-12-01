@@ -480,19 +480,25 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     const mwF = await I.mirrorWrites();
     ok(mwF.length === nBefore + 2 && mwF[mwF.length - 1].options.data === await I.local() && (await I.mirrorFile()) === await I.local(), '(f) 실패한 값은 들고 있다가 다음 App pause에서 다시 써서 미러 = localStorage');
 
+    // 홀을 넘기면 기준점이 티로 돌아가 측정이 끝난다(코스 밖이라 fg 워처). 다시 측정을 시작해 bg 워처를 만든다
+    ok((await page.evaluate(() => window.__azura.state.ui.mark)) === null && !('backgroundMessage' in (await callsOf('BackgroundGeolocation', 'addWatcher')).slice(-1)[0].options), '홀을 넘기면 측정 끝 → 기준점 없음, fg 워처');
+    await pushLoc((await watcherIds())[0], P2); await sleep(200);
+    await page.locator('#measureBtn').click(); await sleep(400);
+    const wB = {id: (await watcherIds())[0]};
+    ok((await watcherIds()).length === 1 && !!(await callsOf('BackgroundGeolocation', 'addWatcher')).slice(-1)[0].options.backgroundMessage, '다시 측정 → bg 워처 1개');
     // iOS 위치 오류: 일시 오류는 워처를 버리지 않고(플러그인이 계속 위치를 보냄) 다음 위치로 회복
     const a0 = await count('BackgroundGeolocation', 'addWatcher'), r0 = await count('BackgroundGeolocation', 'removeWatcher');
-    await pushErr(w2.id, {message: 'The operation couldn’t be completed. (kCLErrorDomain error 2.)'}); await sleep(300);
+    await pushErr(wB.id, {message: 'The operation couldn’t be completed. (kCLErrorDomain error 2.)'}); await sleep(300);
     ok(/GPS 신호 없음/.test(await text('#gpsText')), `iOS 일시 위치 오류 → 상태줄 'GPS 신호 없음' (${await text('#gpsText')})`);
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await sleep(300);   // app.js가 startGeo를 다시 불러도
-    ok((await count('BackgroundGeolocation', 'addWatcher')) === a0 && (await count('BackgroundGeolocation', 'removeWatcher')) === r0 && (await watcherIds()).join() === w2.id, 'iOS 일시 오류 → 같은 bg 워처 유지(새로 만들거나 지우지 않음)');
-    await pushLoc(w2.id, P2, 5); await sleep(300);
+    ok((await count('BackgroundGeolocation', 'addWatcher')) === a0 && (await count('BackgroundGeolocation', 'removeWatcher')) === r0 && (await watcherIds()).join() === wB.id, 'iOS 일시 오류 → 같은 bg 워처 유지(새로 만들거나 지우지 않음)');
+    await pushLoc(wB.id, P2, 5); await sleep(300);
     ok(/^GPS ±5 m/.test(await text('#gpsText')), `iOS 같은 워처의 다음 위치로 회복 (${await text('#gpsText')})`);
     // 권한 거부: 플러그인 메시지 'Permission denied.' → 설정 열기 토스트, 워처 유지(권한이 바뀌면 플러그인이 다시 시작)
-    await pushErr(w2.id, {code: 'NOT_AUTHORIZED', message: 'Permission denied.'}); await sleep(300);
+    await pushErr(wB.id, {code: 'NOT_AUTHORIZED', message: 'Permission denied.'}); await sleep(300);
     ok(/위치 권한이 필요합니다/.test(await text('#toast')) && /권한/.test(await text('#gpsText')), 'iOS 권한 거부 → 상태줄 권한 문구 + 토스트');
     await page.locator('#toast').getByRole('button', {name: '설정 열기', exact: true}).click(); await sleep(200);
-    ok((await count('BackgroundGeolocation', 'openSettings')) === 1 && (await watcherIds()).join() === w2.id, "iOS '설정 열기' → openSettings, 워처 유지");
+    ok((await count('BackgroundGeolocation', 'openSettings')) === 1 && (await watcherIds()).join() === wB.id, "iOS '설정 열기' → openSettings, 워처 유지");
 
     // iOS 내보내기: 캐시에 쓰고 공유 시트
     await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '측정 기록', exact: true}).click(); await sleep(300);

@@ -164,14 +164,15 @@ function shotDistance(round, ev){
   return none;
 }
 
-/* ---------- 측정: "여기서 측정"을 누른 자리가 기준점. 거기서부터의 거리를 실시간으로 보여 준다 ----------
-   보기만 해도 되고, "저장"을 누르면 클럽을 골라 한 줄 남긴다(시작점·끝점·거리). 저장하면 그 자리가 다음 기준점이 된다. */
+/* ---------- 기준점에서 거리 ----------
+   평소 기준점은 지금 홀의 티다("티에서 213 m"가 늘 보인다). "여기서 측정"을 누르면 그 자리가 기준점이 되고,
+   그동안만 "저장"으로 클럽을 골라 한 줄 남길 수 있다(시작점·끝점·거리). 저장하면 그 자리가 다음 기준점이 된다.
+   "측정 끝"을 누르거나 홀이 바뀌면 기준점은 다시 티로 돌아간다. */
 function startMeasure(){
   const f = freshFix(6000);
   if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return; }
   if (f.acc > 15) { toast(`GPS 정확도 ±${Math.round(f.acc)} m. 더 좋아질 때까지 기다리세요`); return; }
   const h = state.ui.hole; const c = holeCenter(h);
-  learnTee(h, f, c);
   state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: new Date().toISOString(), hole: h, dtg: c ? r1(distM(f, c)) : null};
   save(); vibrate([40]); lastNoticeAt = 0; syncGeoMode(); renderPlay();
 }
@@ -199,33 +200,38 @@ function measuresOf(round){ return (round.events || []).filter(e => e.type === '
 
 /* ---------- 자동 홀 넘김 ----------
    이 코스는 그린과 티를 여러 홀이 같이 쓰므로 "가장 가까운 홀"로 고르지 않고, 현재 홀에서 다음 홀로만 넘긴다.
-   ① 다음 홀 티 20 m 안에 들어오면 넘김. 단 현재 홀을 친 흔적(그린 60 m 안에 온 적이 있거나 이 홀이 된 지 4분 경과)이 있어야 한다.
-   ② 티 좌표가 없거나 멀면: 그린 30 m 안에 45초 넘게 머문 뒤 45 m 밖으로 나가면 넘김.
-   GPS 정확도가 15 m보다 나쁘면 판단하지 않고, 조건이 연속 두 번 맞아야 넘긴다. 넘긴 뒤 되돌리면 그 홀에서는 다시 넘기지 않는다. */
-const AUTO = {teeR: 20, armR: 60, armMs: 240000, dwellR: 30, dwellMs: 45000, leaveR: 45, accMax: 15};
-let auto = null;
-function autoReset(){ auto = {hole: state.ui.hole, since: Date.now(), armed: false, dwell: 0, lastT: null, teeHits: 0, leaveHits: 0, marks: 0, blocked: false, lastNear: false}; }
+   ① 홀을 끝냈다는 증거: 그린 30 m 안에 45초 넘게 머묾(퍼팅). 그 뒤 다음 홀 티 20 m 안에 들어오거나 그린에서 45 m 넘게 멀어지면 넘긴다.
+   ② 화면이 꺼져 있어 그린에 머문 것을 못 봤을 때: 1분 넘게 위치가 끊겼다가 켜진 직후(30초) 다음 홀 티 20 m 안에 서 있으면 넘긴다.
+      단 이 홀이 된 지 3분이 지났고, 두 홀의 티가 60 m 넘게 떨어져 있거나 이 홀 티에서 120 m 넘게 나간 적이 있어야 한다.
+   공통: GPS 정확도 15 m 이하, 티 판정은 그린 30 m 밖에서만, 조건이 연속 두 번 맞아야 넘긴다. 넘긴 뒤 되돌리면 그 홀에서는 다시 넘기지 않는다. */
+const AUTO = {teeR: 20, dwellR: 30, dwellMs: 45000, leaveR: 45, gapMs: 60000, wakeMs: 30000, minHoleMs: 180000, farR: 120, teeApart: 60, accMax: 15};
+let auto = null, prevFixT = null;
+function autoReset(){ auto = {hole: state.ui.hole, dwell: 0, lastNear: false, far: false, wake: null, teeHits: 0, leaveHits: 0, blocked: false}; }
 function autoHoleCheck(f){
   if (!auto || auto.hole !== state.ui.hole) autoReset();
+  const gap = prevFixT == null ? 0 : Math.max(f.t - prevFixT, 0); prevFixT = f.t;
+  if (gap >= AUTO.gapMs) auto.wake = f.t;                              // 위치가 오래 끊겼다가 다시 들어옴(화면이 꺼져 있었음)
   if (!state.settings.autoHole || auto.blocked || f.acc > AUTO.accMax) return;
-  const h = state.ui.hole; const c = holeCenter(h); const tee = hole(h % 18 + 1).tee;
+  const h = state.ui.hole; const c = holeCenter(h); const own = hole(h).tee; const next = hole(h % 18 + 1).tee;
   const dG = c ? distM(f, c) : null;
-  const dt = auto.lastT != null ? Math.min(Math.max(f.t - auto.lastT, 0), 5000) : 0; auto.lastT = f.t;   // 화면이 꺼져 있던 긴 공백은 5초만 인정
-  if (dG != null && dG <= AUTO.armR) auto.armed = true;
   const nearGreen = dG != null && dG <= AUTO.dwellR;
-  if (nearGreen && auto.lastNear) auto.dwell += dt;   // 앞뒤 위치가 모두 그린 근처일 때만 머문 시간으로 센다
+  if (nearGreen && auto.lastNear) auto.dwell += Math.min(gap, 5000);   // 앞뒤 위치가 모두 그린 근처일 때만 센다. 긴 공백은 5초만 인정
   auto.lastNear = nearGreen;
-  const played = auto.armed || !c || Date.now() - auto.since >= AUTO.armMs;
-  auto.teeHits = (tee && played && (dG == null || dG > 25) && distM(f, tee) <= AUTO.teeR) ? auto.teeHits + 1 : 0;
-  auto.leaveHits = (c && auto.dwell >= AUTO.dwellMs && dG > AUTO.leaveR) ? auto.leaveHits + 1 : 0;
+  if (own && distM(f, own) > AUTO.farR) auto.far = true;
+  const finished = auto.dwell >= AUTO.dwellMs;
+  const woke = auto.wake != null && f.t - auto.wake <= AUTO.wakeMs;
+  const weak = woke && Date.now() - (state.ui.holeSince || 0) >= AUTO.minHoleMs && (auto.far || !own || !next || distM(own, next) > AUTO.teeApart);
+  const atNextTee = !!next && !nearGreen && distM(f, next) <= AUTO.teeR;
+  auto.teeHits = atNextTee && (finished || weak) ? auto.teeHits + 1 : 0;
+  auto.leaveHits = finished && dG > AUTO.leaveR ? auto.leaveHits + 1 : 0;
   if (auto.teeHits >= 2 || auto.leaveHits >= 2) advanceHole();
 }
 function advanceHole(){
-  const from = state.ui.hole; const hadMark = state.ui.mark;
-  state.ui.hole = from % 18 + 1; state.ui.mark = null; save(); autoReset(); lastNoticeAt = 0; vibrate([60, 80, 60]); renderPlay();
-  toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.mark = hadMark; save(); autoReset(); auto.blocked = true; lastNoticeAt = 0; renderPlay(); }});
+  const from = state.ui.hole; const hadMark = state.ui.mark; const hadSince = state.ui.holeSince;
+  state.ui.hole = from % 18 + 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); lastNoticeAt = 0; vibrate([60, 80, 60]); renderPlay();
+  toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.mark = hadMark; state.ui.holeSince = hadSince; save(); autoReset(); auto.blocked = true; lastNoticeAt = 0; renderPlay(); }});
 }
-function setHole(no){ state.ui.hole = no; save(); autoReset(); lastNoticeAt = 0; renderPlay(); }
+function setHole(no){ state.ui.hole = no; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); lastNoticeAt = 0; syncGeoMode(); renderPlay(); }
 /* 오랜만에(3시간 넘게) 앱을 열었을 때 1번이나 10번 티에 서 있으면 그 홀로 맞춘다 */
 let startCheck = false;
 function startTeeCheck(f){
@@ -233,12 +239,6 @@ function startTeeCheck(f){
   startCheck = false;
   if (!state.settings.autoHole) return;
   for (const no of [1, 10]) { const t = hole(no).tee; if (t && distM(f, t) <= 25 && state.ui.hole !== no) { setHole(no); toast(`${no}번홀 티입니다. ${no}번홀로 맞췄습니다`); return; } }
-}
-/* 티 좌표가 없는 홀에서 그 홀의 첫 측정이 그린에서 100 m 넘게 떨어져 있으면 티로 기억한다(다음 라운드의 자동 넘김용) */
-function learnTee(h, f, c){
-  if (!auto || auto.hole !== h) autoReset();
-  const first = auto.marks === 0; auto.marks++;
-  if (first && !hole(h).tee && c && distM(f, c) > 100 && f.acc <= 10) hole(h).tee = {lat: f.lat, lon: f.lon, src: 'auto', t: new Date().toISOString()};
 }
 
 const FIELD_LABEL = {center: '그린 중앙', front: '그린 앞', back: '그린 뒤', tee: '티'};
@@ -248,6 +248,7 @@ function setPointFromGps(no, field){
   if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return false; }
   if (f.acc > 10) { toast(`GPS 정확도 ±${Math.round(f.acc)} m. 더 좋아질 때까지 기다리세요`); return false; }
   const H = hole(no); const prev = H[field] ? Object.assign({}, H[field]) : null;
+  if (field === 'tee' && H.center && distM(f, H.center) < 60) { toast(`지금 ${no}번홀 그린 근처입니다. 홀 번호가 맞는지 보고 ▶로 넘긴 뒤 누르세요`); return false; }
   H[field] = {lat: f.lat, lon: f.lon, src: 'gps', t: new Date().toISOString(), acc: Math.round(f.acc * 10) / 10};
   save(); renderPlay(); repaintHoleRow(no); vibrate([40]);
   const moved = prev ? ` · 이전 값에서 ${fmtDist(distM(prev, H[field]))}` : '';
@@ -481,6 +482,7 @@ function updateNotice(){
   else {
     const d = fmtNum(distM(f, H.center)); const parts = [];
     if (state.ui.mark) parts.push(`기준점에서 ${fmtNum(distM(state.ui.mark, f))} ${unitLabel()}`);
+    else if (H.tee) parts.push(`티에서 ${fmtNum(distM(H.tee, f))} ${unitLabel()}`);
     if (H.front) parts.push(`앞 ${fmtNum(distM(f, H.front))}`);
     if (H.back) parts.push(`뒤 ${fmtNum(distM(f, H.back))}`);
     parts.push(`GPS ±${Math.round(f.acc)} m`);
@@ -499,10 +501,11 @@ function renderPlay(){
   renderGps();
 }
 function renderMark(){
-  const m = state.ui.mark; const f = lastFix;
+  const m = state.ui.mark; const f = lastFix; const h = state.ui.hole; const tee = hole(h).tee;
   document.body.classList.toggle('measuring', !!m);
   $('#measureBtn').textContent = m ? '여기서 다시' : '여기서 측정';
-  setHtml($('#markline'), !m ? '' : `<span class="lab">기준점에서</span><b>${f ? fmtNum(distM(m, f)) : '—'}</b><small>${unitLabel()}</small>`);
+  const line = (lab, from) => `<span class="lab">${lab}</span><b>${f ? fmtNum(distM(from, f)) : '—'}</b><small>${unitLabel()}</small>`;
+  setHtml($('#markline'), m ? line('기준점에서', m) : tee ? line('티에서', tee) : `<button id="teeHere" data-hole="${h}">여기를 ${h}번홀 티로 기록</button>`);
   const r = activeRound(); const ms = r ? measuresOf(r) : []; const le = ms[ms.length - 1];
   $('#last').textContent = le ? `직전 저장 ${le.club || '클럽 없음'} ${fmtDist(le.dist)}` : '';
 }
@@ -652,7 +655,7 @@ function renderSettings(){
   });
 
   // 쓰는 법
-  body.appendChild(el('div', 'section', `<h2>쓰는 법</h2><div class="hint">· 화면의 큰 숫자가 지금 홀 그린 중앙까지 거리입니다.<br>· 샷 거리를 재려면 공 앞에서 <b>여기서 측정</b>을 누르고 친 뒤 공까지 걸어갑니다. 기준점에서 거리가 실시간으로 보입니다.<br>· 남기고 싶으면 공 앞에서 <b>저장</b>을 누르고 클럽을 고릅니다. 그 자리가 다음 기준점이 됩니다. 안 남기려면 그냥 두거나 <b>측정 끝</b>을 누릅니다.<br>· 홀은 다음 홀 티에 도착하거나 그린을 떠나면 자동으로 넘어갑니다. 틀리면 안내의 되돌리기나 ◀ ▶로 고칩니다.<br>· 티 좌표가 없는 홀은 그 홀에서 처음 측정을 시작한 자리를 티로 기억합니다. 위 표의 티 칸 📍로 직접 넣어도 됩니다.<br>· 그린 좌표: 그 지점에 서서 📍 버튼이나 메뉴의 "현재 위치로 기록"을 누르면 됩니다.</div>`));
+  body.appendChild(el('div', 'section', `<h2>쓰는 법</h2><div class="hint">· 위 숫자는 지금 홀 그린 중앙까지, 아래 숫자는 이 홀 티에서 지금 자리까지 거리입니다.<br>· 티 좌표가 없는 홀은 아래 숫자 자리에 <b>여기를 N번홀 티로 기록</b> 버튼이 뜹니다. 티에 서서 누르세요. 다시 찍으려면 위 표의 티 칸 📍나 메뉴의 "현재 위치로 기록"을 씁니다.<br>· 티가 아닌 곳부터 재려면 <b>여기서 측정</b>을 누릅니다. 그동안은 <b>저장</b>으로 클럽을 골라 한 줄 남길 수 있고, <b>측정 끝</b>을 누르거나 홀이 바뀌면 다시 티 기준으로 돌아갑니다.<br>· 홀은 그린에서 퍼팅을 마치고 다음 홀 티에 도착하거나 그린을 떠나면 자동으로 넘어갑니다. 틀리면 안내의 되돌리기나 ◀ ▶로 고칩니다.</div>`));
 }
 function shortDate(iso){ const d = new Date(iso); return isNaN(d) ? '' : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function srcText(H){
@@ -708,6 +711,7 @@ function boot(){
   $('#measureBtn').onclick = startMeasure;
   $('#saveBtn').onclick = saveMeasure;
   $('#endBtn').onclick = endMeasure;
+  $('#markline').addEventListener('click', e => { const b = e.target.closest('#teeHere'); if (b && Number(b.dataset.hole) === state.ui.hole) setPointFromGps(state.ui.hole, 'tee'); });
   startCheck = Date.now() - (state.ui.lastUse || 0) > 3 * 3600000; state.ui.lastUse = Date.now();   // 다음 저장 때 함께 기록된다
   autoReset();
   document.querySelectorAll('[data-nav]').forEach(b => { b.onclick = () => nav(b.dataset.nav); });

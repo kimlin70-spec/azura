@@ -4,7 +4,7 @@
    app.js와의 약속: window.AzuraNative = { isNative, platform('android'|'ios'), geo.start(onFix, onErr, {background}), geo.stop(),
    exportFile(name, text, mime), keepAwake(on) }. onFix/onErr는 브라우저 Geolocation API와 같은 모양을 받는다.
    플랫폼 차이
-   - 안드로이드: 라운드 중 위치는 알림이 붙은 포그라운드 서비스로 돈다 → 알림 권한을 먼저 묻는다. 뒤로 가기 버튼을 처리한다.
+   - 안드로이드: 백그라운드 위치는 알림이 붙은 포그라운드 서비스로 돈다 → 알림 권한을 먼저 묻는다. 뒤로 가기 버튼을 처리한다.
    - iOS: backgroundMessage만 주면 화면이 꺼져도 위치가 온다(상단에 위치 사용 표시). 알림 권한이 필요 없고 뒤로 가기 버튼도 없다.
    - 공통: 저장소 미러(아래), CI 시뮬레이터 점검용 콘솔 표식 두 개
      'AzuraNative ready <platform>'(초기화 끝에 한 번), 'AzuraNative first fix ±N m'(첫 위치에서 한 번). */
@@ -116,7 +116,7 @@
   }
 
   /* ---------- GPS ----------
-     라운드 중(background: true)에는 화면이 꺼져도 위치가 계속 오게 backgroundMessage를 준다
+     background: true면(측정 중, 거리 알림, 코스 안에서 자동 홀 넘김) 화면이 꺼져도 위치가 계속 오게 backgroundMessage를 준다
      (안드로이드는 그 문구로 알림이 붙은 포그라운드 서비스, iOS는 백그라운드 위치 업데이트).
      app.js는 startGeo() 때마다 stop() 뒤 start()를 부르므로, 같은 모드면 워처를 유지하고(알림 깜빡임 방지)
      모드가 바뀔 때만 워처를 바꾼다. */
@@ -156,7 +156,7 @@
       reallyStop();
       const myGen = ++gen; currentMode = mode;
       const options = {requestPermissions: true, stale: false, distanceFilter: 0};
-      if (background) { options.backgroundTitle = 'Azura GPS'; options.backgroundMessage = '라운드 중이라 GPS를 켜 두고 있습니다'; }
+      if (background) { options.backgroundTitle = 'Azura GPS'; options.backgroundMessage = '거리 측정을 위해 GPS를 켜 두고 있습니다'; }
       current = (async () => {
         if (background && isAndroid) await ensureNotificationPermission();
         const id = await BG.addWatcher(options, (loc, err) => {

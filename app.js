@@ -27,7 +27,14 @@ const COURSE_DEFAULT = [
   [5, -17.71241374411415, 49.50790680570845],
   [4, -17.71001700389397, 49.509483213080834]
 ];
-function defaultHole(i){ const d = COURSE_DEFAULT[i]; return {no: i + 1, par: d[0], center: {lat: d[1], lon: d[2], src: 'default', t: '2026-11-04'}, front: null, back: null}; }
+/* 티 위치 기본값: 2026-11-28 라운드의 홀별 첫 샷 위치. 자동 홀 넘김(다음 홀 티에 도착)에 쓴다. 없는 홀은 null */
+const TEE_DEFAULT = {
+  1: [-17.709832, 49.509164], 2: [-17.710804, 49.506626], 3: [-17.708418, 49.508274], 4: [-17.708084, 49.510368],
+  5: [-17.711287, 49.511465], 7: [-17.712180, 49.511160], 9: [-17.711531, 49.507438], 10: [-17.710182, 49.509752],
+  12: [-17.708437, 49.508344], 15: [-17.711051, 49.511465]
+};
+function defaultTee(i){ const t = TEE_DEFAULT[i + 1]; return t ? {lat: t[0], lon: t[1], src: 'default', t: '2026-11-28'} : null; }
+function defaultHole(i){ const d = COURSE_DEFAULT[i]; return {no: i + 1, par: d[0], center: {lat: d[1], lon: d[2], src: 'default', t: '2026-11-04'}, front: null, back: null, tee: defaultTee(i)}; }
 const $ = s => document.querySelector(s);
 
 /* ---------- 상태 ---------- */
@@ -35,10 +42,10 @@ function defaultState(){
   return {
     schema: 1,
     settings: {
-      units: 'm', keepAwake: false, lockShow: true, lockNotice: false, clubs: CLUBS_DEFAULT.slice(), testPos: null,
+      units: 'm', keepAwake: false, lockShow: true, lockNotice: false, autoHole: true, clubs: CLUBS_DEFAULT.slice(), testPos: null,
       course: { name: 'Azura Golf Resort', holes: Array.from({length: 18}, (_, i) => defaultHole(i)) }
     },
-    rounds: [], activeRoundId: null, ui: {hole: 1}
+    rounds: [], activeRoundId: null, ui: {hole: 1, mark: null, lastUse: 0}
   };
 }
 let state = load();
@@ -50,10 +57,9 @@ function load(){
     s.settings = Object.assign(d.settings, s.settings || {});
     if (!s.settings.course || !Array.isArray(s.settings.course.holes) || s.settings.course.holes.length !== 18) s.settings.course = d.settings.course;
     if (!Array.isArray(s.settings.clubs) || !s.settings.clubs.length) s.settings.clubs = CLUBS_DEFAULT.slice();
-    s.settings.course.holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); });
+    s.settings.course.holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = defaultTee(i); });
     s.rounds = Array.isArray(s.rounds) ? s.rounds : [];
     s.ui = Object.assign(d.ui, s.ui || {});
-    for (const r of s.rounds) for (const ev of (r.events || [])) if (ev.pending) { ev.pending = false; if (ev.lat == null) ev.noPos = true; }
     return s;
   } catch (e) { console.error(e); return defaultState(); }
 }
@@ -81,7 +87,8 @@ let watchId = null, lastFix = null, geoError = null, testTimer = null;
 function startGeo(){
   stopGeo();
   const tp = state.settings.testPos;
-  if (nativeApp() && !tp) { nativeApp().geo.start(onFix, onGeoErr, {background: !!activeRound() || !!state.settings.lockNotice}); return; }
+  bgMode = wantBg();
+  if (nativeApp() && !tp) { nativeApp().geo.start(onFix, onGeoErr, {background: bgMode}); return; }
   if (tp) {
     const push = () => onFix({coords: {latitude: tp.lat, longitude: tp.lon, accuracy: 3}, timestamp: Date.now()});
     push(); testTimer = setInterval(push, 1000); return;
@@ -98,16 +105,27 @@ function onFix(p){
   geoError = null;
   const t = Math.min(p.timestamp || Date.now(), Date.now());
   lastFix = {lat: p.coords.latitude, lon: p.coords.longitude, acc: (p.coords.accuracy == null ? 99 : p.coords.accuracy), t};
-  if (capture) considerFix(lastFix);
+  onCourse = distM(lastFix, courseCenter()) <= 1500;
+  startTeeCheck(lastFix); autoHoleCheck(lastFix); syncGeoMode();
   renderGps();
 }
+/* 화면이 꺼져도 GPS를 유지할 조건(앱 전용): 잠금화면 거리 알림을 켰거나, 측정 중이거나,
+   자동 홀 넘김이 켜져 있고 코스 안(1.5 km)이며 최근 90분 안에 앱을 만졌을 때. 조건이 바뀌면 워처를 바꾼다. */
+let bgMode = false, onCourse = false, lastActive = Date.now();
+function wantBg(){ const st = state.settings; return !!(st.lockNotice || state.ui.mark || (st.autoHole && onCourse && Date.now() - lastActive < 90 * 60000)); }
+function syncGeoMode(){ if (!nativeApp() || state.settings.testPos) return; if (wantBg() !== bgMode) startGeo(); }
+function courseCenter(){
+  const cs = state.settings.course.holes.filter(h => h.center).map(h => h.center);
+  return cs.length ? {lat: median(cs.map(c => c.lat)), lon: median(cs.map(c => c.lon))} : {lat: COURSE_DEFAULT[0][1], lon: COURSE_DEFAULT[0][2]};
+}
+document.addEventListener('pointerdown', () => { lastActive = Date.now(); }, true);
 function onGeoErr(e){
   geoError = e.code === 1 ? '위치 권한이 거부됨. 브라우저 설정에서 위치를 허용하세요' : e.code === 2 ? 'GPS 신호 없음' : 'GPS 응답 지연';
   renderGps();
 }
 function fixAge(){ return lastFix ? Math.max(0, Date.now() - lastFix.t) : Infinity; }
 function freshFix(maxAge){ return (lastFix && fixAge() <= (maxAge || 6000)) ? lastFix : null; }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { startGeo(); requestWake(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { lastActive = Date.now(); startGeo(); requestWake(); } });
 
 let wakeLock = null;
 async function requestWake(){
@@ -118,150 +136,112 @@ async function requestWake(){
 function releaseWake(){ if (nativeApp()) { nativeApp().keepAwake(false); return; } if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } }
 function vibrate(p){ try { navigator.vibrate && navigator.vibrate(p); } catch (e) { /* 무시 */ } }
 
-/* ---------- 위치 캡처: 탭 즉시 기록, 몇 초간 가장 좋은 위치값을 붙임 ---------- */
-let capture = null;
-function startCapture(ev){
-  finalizeCapture();
-  capture = {id: ev.id, t0: Date.now(), best: null, timer: setTimeout(() => finalizeCapture(true), 6000)};
-  if (lastFix && Date.now() - lastFix.t < 5000) considerFix(lastFix);
-  renderPlay();
+/* ---------- 라운드: 하루에 하나. 처음 저장할 때 자동으로 만들고, 날짜가 바뀌면 새로 만든다 ---------- */
+function activeRound(){
+  const r = state.rounds.find(x => x.id === state.activeRoundId) || null;
+  if (r && fmtDate(new Date(r.startedAt)) !== today()) { const le = r.events[r.events.length - 1]; r.endedAt = r.endedAt || (le ? le.t : r.startedAt); state.activeRoundId = null; return null; }
+  return r;
 }
-function considerFix(f){
-  if (!capture) return;
-  if (f.t < capture.t0 - 3000) return;
-  if (!capture.best || f.acc < capture.best.acc) { capture.best = {lat: f.lat, lon: f.lon, acc: f.acc, t: f.t}; applyBest(); }
-  if (capture.best && capture.best.acc <= 5) finalizeCapture();
-}
-function findEvent(id){ const r = activeRound(); return r ? r.events.find(e => e.id === id) : null; }
-function applyBest(){
-  const ev = findEvent(capture.id); if (!ev) return;
-  ev.lat = capture.best.lat; ev.lon = capture.best.lon; ev.acc = Math.round(capture.best.acc * 10) / 10; ev.fixT = new Date(capture.best.t).toISOString();
-  ev.fixAge = Math.max(0, Math.round((capture.t0 - capture.best.t) / 100) / 10); // 탭 시점 기준 위치값의 나이(초)
-  const c = holeCenter(ev.hole); ev.dtg = c ? Math.round(distM(ev, c) * 10) / 10 : null;
-  delete ev.noPos; save();
-}
-function finalizeCapture(timedOut){
-  if (!capture) return;
-  clearTimeout(capture.timer);
-  // 6초 동안 새 수신이 없으면 30초 이내의 마지막 값이라도 붙인다 (나이는 fixAge에 남음)
-  if (timedOut && !capture.best && lastFix && Date.now() - lastFix.t < 30000) { capture.best = {lat: lastFix.lat, lon: lastFix.lon, acc: lastFix.acc, t: lastFix.t}; applyBest(); }
-  const ev = findEvent(capture.id); capture = null;
-  if (ev) { ev.pending = false; if (ev.lat == null) ev.noPos = true; save(); vibrate(ev.lat != null ? [40] : [30, 60, 30]); }
-  renderPlay();
-}
-
-/* ---------- 라운드/홀 ---------- */
-function activeRound(){ return state.rounds.find(r => r.id === state.activeRoundId) || null; }
 function ensureRound(){
   let r = activeRound(); if (r) return r;
   r = {id: uid(), startedAt: new Date().toISOString(), endedAt: null, startHole: state.ui.hole, events: []};
-  state.rounds.push(r); state.activeRoundId = r.id; save(); toast('새 라운드 시작');
-  if (nativeApp()) startGeo(); // APK: 라운드 중에는 화면이 꺼져도 GPS를 유지하는 서비스 시작
-  return r;
+  state.rounds.push(r); state.activeRoundId = r.id; return r;
 }
 function hole(no){ return state.settings.course.holes[no - 1]; }
 function holeCenter(no){ const h = hole(no); return h && h.center ? h.center : null; }
 function isPutter(c){ return !!c && /퍼터|putter|^pt$/i.test(c); }
-function isStroke(ev){ return ev.type === 'shot' || ev.type === 'missed' || ev.type === 'penalty'; }
-function holeStats(round){
-  const m = {}; for (let h = 1; h <= 18; h++) m[h] = {strokes: 0, putts: 0, done: false, events: []};
-  for (const ev of round.events) { const s = m[ev.hole]; if (!s) continue; s.events.push(ev); if (isStroke(ev)) s.strokes++; if (ev.type === 'shot' && isPutter(ev.club)) s.putts++; if (ev.type === 'holeout') s.done = true; }
-  return m;
-}
-function roundTotals(round){
-  const st = holeStats(round); let strokes = 0, par = 0, vs = null, done = 0, played = 0, putts = 0;
-  for (let h = 1; h <= 18; h++) {
-    const s = st[h]; if (s.strokes > 0 || s.done) played++; strokes += s.strokes; putts += s.putts;
-    if (s.done) { done++; const p = hole(h).par; if (p != null) { par += p; vs = (vs || 0) + (s.strokes - p); } }
-  }
-  return {strokes, par, vs, done, played, putts, st};
-}
-/* 샷 거리 = 같은 홀의 다음 위치 이벤트까지. 사이에 벌타/빠진 샷이 있으면 없음. 퍼터는 계산 안 함. */
+const r1 = v => Math.round(v * 10) / 10;
+/* 예전 방식(클럽 탭) 기록의 샷 거리 = 같은 홀의 다음 위치 이벤트까지. CSV에서 예전 라운드를 같은 표로 내보낼 때만 쓴다. */
 function shotDistance(round, ev){
-  const none = {dist: null, endDtg: null, note: ''};
-  if (ev.type !== 'shot' || ev.lat == null) return none;
-  if (isPutter(ev.club)) return {dist: null, endDtg: null, note: '퍼트'};
+  const none = {dist: null, end: null};
+  if (ev.type !== 'shot' || ev.lat == null || isPutter(ev.club)) return none;
   const evs = round.events; const i = evs.indexOf(ev);
   for (let j = i + 1; j < evs.length; j++) {
     const n = evs[j]; if (n.hole !== ev.hole) continue;
-    if (n.type === 'penalty') return {dist: null, endDtg: null, note: '다음 벌타'};
-    if (n.type === 'missed') return {dist: null, endDtg: null, note: '다음 샷 위치 없음'};
-    if (n.type === 'shot' || n.type === 'holeout') {
-      if (n.lat == null) return {dist: null, endDtg: null, note: '다음 위치 없음'};
-      const c = holeCenter(ev.hole); return {dist: distM(ev, n), endDtg: c ? distM(n, c) : null, note: ''};
-    }
+    if (n.type === 'penalty' || n.type === 'missed') return none;
+    if (n.type === 'shot' || n.type === 'holeout') return n.lat == null ? none : {dist: distM(ev, n), end: n};
   }
   return none;
 }
-function evLabel(ev){ return ev.type === 'shot' ? `${ev.hole}번홀 ${ev.club}` : ev.type === 'penalty' ? `${ev.hole}번홀 벌타` : ev.type === 'missed' ? `${ev.hole}번홀 빠진 샷` : `${ev.hole}번홀 홀아웃`; }
 
-/* ---------- 동작 ---------- */
-let lastTap = null, redo = null;
-function tapClub(club){
-  const now = Date.now();
-  if (lastTap && lastTap.club === club && now - lastTap.t < 700) return; // 더블탭 방지
-  lastTap = {club, t: now};
-  const round = ensureRound(); const h = state.ui.hole;
-  const prev = round.events.slice().reverse().find(e => e.hole === h);
-  const c = holeCenter(h); const f = freshFix(10000);
-  if (prev && prev.type === 'shot' && isPutter(prev.club) && !isPutter(club) && f && c && distM(f, c) > 100) {
-    const nh = h % 18 + 1;
-    ask({title: '홀아웃을 안 누른 것 같습니다',
-         body: `${h}번홀 마지막 기록이 퍼터인데, 지금 위치는 ${h}번홀 그린에서 ${fmtDist(distM(f, c))} 떨어져 있습니다.`,
-         buttons: [{label: `${h}번홀 홀아웃하고 ${nh}번홀에 기록`, value: 'ho', kind: 'primary'}, {label: `그래도 ${h}번홀에 기록`, value: 'same'}, {label: '취소', value: null}]})
-      .then(v => { if (v === 'ho') { holeOut({force: true, noPosition: true, silent: true}); recordShot(club); } else if (v === 'same') recordShot(club); });
-    return;
-  }
-  recordShot(club);
+/* ---------- 측정: "여기서 측정"을 누른 자리가 기준점. 거기서부터의 거리를 실시간으로 보여 준다 ----------
+   보기만 해도 되고, "저장"을 누르면 클럽을 골라 한 줄 남긴다(시작점·끝점·거리). 저장하면 그 자리가 다음 기준점이 된다. */
+function startMeasure(){
+  const f = freshFix(6000);
+  if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return; }
+  if (f.acc > 15) { toast(`GPS 정확도 ±${Math.round(f.acc)} m. 더 좋아질 때까지 기다리세요`); return; }
+  const h = state.ui.hole; const c = holeCenter(h);
+  learnTee(h, f, c);
+  state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: new Date().toISOString(), hole: h, dtg: c ? r1(distM(f, c)) : null};
+  save(); vibrate([40]); lastNoticeAt = 0; syncGeoMode(); renderPlay();
 }
-function recordShot(club){
-  const round = ensureRound();
-  const ev = {id: uid(), t: new Date().toISOString(), hole: state.ui.hole, type: 'shot', club, lat: null, lon: null, acc: null, fixT: null, dtg: null, pending: true};
-  round.events.push(ev); redo = null; save(); vibrate(15); flashClub(club); startCapture(ev);
-}
-function addPenalty(){
-  const round = ensureRound();
-  round.events.push({id: uid(), t: new Date().toISOString(), hole: state.ui.hole, type: 'penalty'});
-  redo = null; save(); vibrate(15); renderPlay(); toast('벌타 +1');
-}
-function addMissed(){
-  pickClub({title: '빠진 샷 추가', body: '치기 전에 누르는 걸 잊은 샷을 위치 없이 1타로 넣습니다.\n지금 칠 샷의 클럽을 누르기 전에 추가하세요.'}).then(club => {
+function endMeasure(){ state.ui.mark = null; save(); lastNoticeAt = 0; syncGeoMode(); renderPlay(); }
+function saveMeasure(){
+  const m = state.ui.mark; if (!m) return;
+  const f = freshFix(6000);
+  if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return; }
+  const d = distM(m, f);
+  pickClub({title: `${fmtDist(d)} 저장`, body: '클럽을 고르면 기록에 남습니다.', none: '클럽 없이 저장'}).then(club => {
     if (club === null) return;
-    const round = ensureRound();
-    round.events.push({id: uid(), t: new Date().toISOString(), hole: state.ui.hole, type: 'missed', club: club || null, noPos: true});
-    redo = null; save(); renderPlay(); toast('빠진 샷 +1');
+    const round = ensureRound(); const c = holeCenter(m.hole);
+    const ev = {id: uid(), t: new Date().toISOString(), type: 'measure', hole: m.hole, club: club || null,
+      lat0: m.lat, lon0: m.lon, acc0: m.acc, t0: m.t, dtg0: m.dtg, lat: f.lat, lon: f.lon, acc: r1(f.acc), dist: r1(d), dtg: c ? r1(distM(f, c)) : null};
+    round.events.push(ev);
+    const h = state.ui.hole; const hc = holeCenter(h);
+    state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: ev.t, hole: h, dtg: hc ? r1(distM(f, hc)) : null};   // 공 자리가 다음 기준점
+    save(); vibrate([40]); lastNoticeAt = 0; renderPlay();
+    toast(`저장: ${club || '클럽 없음'} ${fmtDist(d)}`, {label: '되돌리기', fn: () => {
+      round.events = round.events.filter(x => x.id !== ev.id); state.ui.mark = m; save(); renderPlay();
+    }});
   });
 }
-function holeOut(opts){
-  opts = opts || {};
-  const round = activeRound(); if (!round) { toast('진행 중인 라운드가 없습니다'); return; }
-  const h = state.ui.hole; const n = holeStats(round)[h].strokes;
-  if (n === 0 && !opts.force) {
-    ask({title: `${h}번홀 타수가 0입니다`, body: '그래도 홀아웃 처리할까요?', buttons: [{label: '홀아웃', value: true, kind: 'primary'}, {label: '취소', value: null}]}).then(v => { if (v) holeOut({force: true}); });
-    return;
-  }
-  const ev = {id: uid(), t: new Date().toISOString(), hole: h, type: 'holeout', lat: null, lon: null, acc: null, fixT: null, dtg: null, pending: !opts.noPosition};
-  if (opts.noPosition) ev.noPos = true;
-  round.events.push(ev); redo = null; state.ui.hole = h % 18 + 1; save();
-  if (!opts.noPosition) startCapture(ev);
-  renderPlay();
-  if (!opts.silent) {
-    toast(`${h}번홀 ${n}타 홀아웃`);
-    if (roundTotals(round).done >= 18) setTimeout(() => toast('18홀 완료. 메뉴에서 라운드를 종료하세요'), 2600);
-  }
+function measuresOf(round){ return (round.events || []).filter(e => e.type === 'measure'); }
+
+/* ---------- 자동 홀 넘김 ----------
+   이 코스는 그린과 티를 여러 홀이 같이 쓰므로 "가장 가까운 홀"로 고르지 않고, 현재 홀에서 다음 홀로만 넘긴다.
+   ① 다음 홀 티 20 m 안에 들어오면 넘김. 단 현재 홀을 친 흔적(그린 60 m 안에 온 적이 있거나 이 홀이 된 지 4분 경과)이 있어야 한다.
+   ② 티 좌표가 없거나 멀면: 그린 30 m 안에 45초 넘게 머문 뒤 45 m 밖으로 나가면 넘김.
+   GPS 정확도가 15 m보다 나쁘면 판단하지 않고, 조건이 연속 두 번 맞아야 넘긴다. 넘긴 뒤 되돌리면 그 홀에서는 다시 넘기지 않는다. */
+const AUTO = {teeR: 20, armR: 60, armMs: 240000, dwellR: 30, dwellMs: 45000, leaveR: 45, accMax: 15};
+let auto = null;
+function autoReset(){ auto = {hole: state.ui.hole, since: Date.now(), armed: false, dwell: 0, lastT: null, teeHits: 0, leaveHits: 0, marks: 0, blocked: false, lastNear: false}; }
+function autoHoleCheck(f){
+  if (!auto || auto.hole !== state.ui.hole) autoReset();
+  if (!state.settings.autoHole || auto.blocked || f.acc > AUTO.accMax) return;
+  const h = state.ui.hole; const c = holeCenter(h); const tee = hole(h % 18 + 1).tee;
+  const dG = c ? distM(f, c) : null;
+  const dt = auto.lastT != null ? Math.min(Math.max(f.t - auto.lastT, 0), 5000) : 0; auto.lastT = f.t;   // 화면이 꺼져 있던 긴 공백은 5초만 인정
+  if (dG != null && dG <= AUTO.armR) auto.armed = true;
+  const nearGreen = dG != null && dG <= AUTO.dwellR;
+  if (nearGreen && auto.lastNear) auto.dwell += dt;   // 앞뒤 위치가 모두 그린 근처일 때만 머문 시간으로 센다
+  auto.lastNear = nearGreen;
+  const played = auto.armed || !c || Date.now() - auto.since >= AUTO.armMs;
+  auto.teeHits = (tee && played && (dG == null || dG > 25) && distM(f, tee) <= AUTO.teeR) ? auto.teeHits + 1 : 0;
+  auto.leaveHits = (c && auto.dwell >= AUTO.dwellMs && dG > AUTO.leaveR) ? auto.leaveHits + 1 : 0;
+  if (auto.teeHits >= 2 || auto.leaveHits >= 2) advanceHole();
 }
-function undo(){
-  const round = activeRound(); if (!round || !round.events.length) { toast('되돌릴 기록이 없습니다'); return; }
-  const ev = round.events.pop();
-  if (capture && capture.id === ev.id) { clearTimeout(capture.timer); capture = null; }
-  if (ev.type === 'holeout') state.ui.hole = ev.hole;
-  redo = ev; save(); renderPlay();
-  toast(`되돌림: ${evLabel(ev)}`, {label: '복구', fn: () => {
-    if (!redo) return; const r = activeRound(); if (!r) return;
-    r.events.push(redo); if (redo.type === 'holeout') state.ui.hole = redo.hole % 18 + 1; redo = null; save(); renderPlay();
-  }});
+function advanceHole(){
+  const from = state.ui.hole; const hadMark = state.ui.mark;
+  state.ui.hole = from % 18 + 1; state.ui.mark = null; save(); autoReset(); lastNoticeAt = 0; vibrate([60, 80, 60]); renderPlay();
+  toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.mark = hadMark; save(); autoReset(); auto.blocked = true; lastNoticeAt = 0; renderPlay(); }});
 }
-const FIELD_LABEL = {center: '그린 중앙', front: '그린 앞', back: '그린 뒤'};
+function setHole(no){ state.ui.hole = no; save(); autoReset(); lastNoticeAt = 0; renderPlay(); }
+/* 오랜만에(3시간 넘게) 앱을 열었을 때 1번이나 10번 티에 서 있으면 그 홀로 맞춘다 */
+let startCheck = false;
+function startTeeCheck(f){
+  if (!startCheck || f.acc > AUTO.accMax) return;
+  startCheck = false;
+  if (!state.settings.autoHole) return;
+  for (const no of [1, 10]) { const t = hole(no).tee; if (t && distM(f, t) <= 25 && state.ui.hole !== no) { setHole(no); toast(`${no}번홀 티입니다. ${no}번홀로 맞췄습니다`); return; } }
+}
+/* 티 좌표가 없는 홀에서 그 홀의 첫 측정이 그린에서 100 m 넘게 떨어져 있으면 티로 기억한다(다음 라운드의 자동 넘김용) */
+function learnTee(h, f, c){
+  if (!auto || auto.hole !== h) autoReset();
+  const first = auto.marks === 0; auto.marks++;
+  if (first && !hole(h).tee && c && distM(f, c) > 100 && f.acc <= 10) hole(h).tee = {lat: f.lat, lon: f.lon, src: 'auto', t: new Date().toISOString()};
+}
+
+const FIELD_LABEL = {center: '그린 중앙', front: '그린 앞', back: '그린 뒤', tee: '티'};
 /* 그 지점에 서서 현재 GPS 위치를 홀 좌표로 넣는다. 토스트의 "이전 값으로"로 5초 안에 되돌릴 수 있다. */
 function setPointFromGps(no, field){
   const f = freshFix(6000);
@@ -279,26 +259,15 @@ function recordGreenPoint(){
   if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return; }
   const H = hole(h);
   const info = k => H[k] ? `지금 위치에서 ${fmtDist(distM(f, H[k]))}` : '아직 없음';
-  ask({title: `${h}번홀 그린 좌표를 현재 위치로`,
+  ask({title: `${h}번홀 좌표를 현재 위치로`,
        body: `GPS 정확도 ±${Math.round(f.acc)} m${f.acc > 10 ? ' · 너무 나빠서 지금은 기록할 수 없습니다' : ''}\n그 지점에 서 있을 때 누르세요.`,
-       buttons: [{label: `앞 · ${info('front')}`, value: 'front'}, {label: `중앙 · ${info('center')}`, value: 'center', kind: 'primary'}, {label: `뒤 · ${info('back')}`, value: 'back'}, {label: '취소', value: null}]})
+       buttons: [{label: `앞 · ${info('front')}`, value: 'front'}, {label: `중앙 · ${info('center')}`, value: 'center', kind: 'primary'}, {label: `뒤 · ${info('back')}`, value: 'back'}, {label: `티 · ${info('tee')}`, value: 'tee'}, {label: '취소', value: null}]})
     .then(v => { if (v) setPointFromGps(h, v); });
 }
-function endRound(){
-  const r = activeRound(); if (!r) { toast('진행 중인 라운드가 없습니다'); return; }
-  const t = roundTotals(r);
-  ask({title: '라운드 종료', body: `${t.played}홀 기록, ${t.strokes}타.\n종료 후에도 라운드 기록에서 CSV를 내보낼 수 있습니다.`,
-       buttons: [{label: '종료하고 CSV 내보내기', value: 'export', kind: 'primary'}, {label: '종료만', value: 'end'}, {label: '취소', value: null}]}).then(v => {
-    if (!v) return;
-    finalizeCapture(); r.endedAt = new Date().toISOString(); state.activeRoundId = null; save(); nav('rounds');
-    if (nativeApp()) startGeo(); // APK: 서비스 종료
-    if (v === 'export') exportRoundCsv(r);
-  });
-}
 function deleteRound(r){
-  ask({title: '라운드 삭제', body: `${fmtDate(new Date(r.startedAt))} 라운드를 삭제합니다. 되돌릴 수 없습니다.`, buttons: [{label: '삭제', value: true, kind: 'danger'}, {label: '취소', value: null}]}).then(v => {
+  ask({title: '기록 삭제', body: `${fmtDate(new Date(r.startedAt))} 기록을 삭제합니다. 되돌릴 수 없습니다.`, buttons: [{label: '삭제', value: true, kind: 'danger'}, {label: '취소', value: null}]}).then(v => {
     if (!v) return;
-    if (state.activeRoundId === r.id) { finalizeCapture(); state.activeRoundId = null; if (nativeApp()) startGeo(); }
+    if (state.activeRoundId === r.id) state.activeRoundId = null;
     state.rounds = state.rounds.filter(x => x.id !== r.id); save(); renderRounds();
   });
 }
@@ -324,7 +293,7 @@ function pickHole(){
     const g = document.createElement('div'); g.className = 'grid18';
     for (let i = 1; i <= 18; i++) { const b = document.createElement('button'); b.textContent = i; if (i === state.ui.hole) b.classList.add('cur'); b.onclick = () => done(i); g.appendChild(b); }
     return g;
-  }, buttons: [{label: '닫기', value: null}]}).then(v => { if (v) { state.ui.hole = v; save(); renderPlay(); } });
+  }, buttons: [{label: '닫기', value: null}]}).then(v => { if (v) setHole(v); });
 }
 /* 취소 → null, 클럽 모름 → '' */
 function pickClub(o){
@@ -332,7 +301,7 @@ function pickClub(o){
     const g = document.createElement('div'); g.className = 'clubpick';
     state.settings.clubs.forEach(c => { const b = document.createElement('button'); b.textContent = c; b.onclick = () => done(c); g.appendChild(b); });
     return g;
-  }, buttons: [{label: '클럽 모름', value: ''}, {label: '취소', value: null}]});
+  }, buttons: [{label: o.none || '클럽 모름', value: ''}, {label: '취소', value: null}]});
 }
 let toastTimer = null;
 function toast(msg, action){
@@ -418,23 +387,22 @@ function csvEscape(v){ v = v == null ? '' : String(v); return /[",\r\n]/.test(v)
 const n1 = v => v == null ? '' : String(Math.round(v * 10) / 10);
 const n6 = v => v == null ? '' : v.toFixed(6);
 function csvRows(round){
-  const stats = holeStats(round); const rows = []; const strokeNo = {};
+  const rows = []; const sec = (a, b) => { const x = (new Date(b) - new Date(a)) / 1000; return isFinite(x) && x >= 0 ? Math.round(x) : ''; };
   for (const ev of round.events) {
-    const h = ev.hole; const H = hole(h); let no = '';
-    if (ev.type !== 'holeout') { strokeNo[h] = (strokeNo[h] || 0) + 1; no = strokeNo[h]; }
-    const d = new Date(ev.t);
-    const type = {shot: '샷', missed: '빠진샷', penalty: '벌타', holeout: '홀아웃'}[ev.type] || ev.type;
-    const sd = shotDistance(round, ev); const notes = [];
-    if ((ev.type === 'shot' || ev.type === 'holeout') && ev.lat == null) notes.push('위치없음');
-    if (sd.note) notes.push(sd.note);
-    if (ev.acc != null && ev.acc > 10) notes.push('정확도낮음');
-    if (ev.fixAge != null && ev.fixAge > 5) notes.push(`위치 ${Math.round(ev.fixAge)}초 전 값`);
-    rows.push([fmtDate(d), fmtTime(d), h, H.par == null ? '' : H.par, stats[h].strokes, no, type, ev.club || '', n6(ev.lat), n6(ev.lon), n1(ev.acc), n1(ev.dtg), n1(sd.dist), n1(sd.endDtg), notes.join(' ')]);
+    const H = hole(ev.hole) || {}; const par = H.par == null ? '' : H.par;
+    if (ev.type === 'measure') {
+      const d = new Date(ev.t);
+      rows.push([fmtDate(d), fmtTime(d), ev.hole, par, ev.club || '', n6(ev.lat0), n6(ev.lon0), n1(ev.acc0), n6(ev.lat), n6(ev.lon), n1(ev.acc), n1(ev.dist), n1(ev.dtg0), n1(ev.dtg), sec(ev.t0, ev.t), '']);
+    } else if (ev.type === 'shot') {   // 예전 방식 기록: 다음 탭 위치까지를 한 줄로
+      const sd = shotDistance(round, ev); if (sd.dist == null) continue;
+      const d = new Date(sd.end.t); const c = holeCenter(ev.hole);
+      rows.push([fmtDate(d), fmtTime(d), ev.hole, par, ev.club || '', n6(ev.lat), n6(ev.lon), n1(ev.acc), n6(sd.end.lat), n6(sd.end.lon), n1(sd.end.acc), n1(sd.dist), n1(ev.dtg), n1(c ? distM(sd.end, c) : null), sec(ev.t, sd.end.t), '예전 방식 기록']);
+    }
   }
   return rows;
 }
 function csvText(rounds){
-  const head = ['날짜', '시각', '홀', '파', '홀타수', '샷번호', '종류', '클럽', '위도', '경도', '정확도m', '칠때그린거리m', '샷거리m', '끝난뒤그린거리m', '비고'];
+  const head = ['날짜', '시각', '홀', '파', '클럽', '시작위도', '시작경도', '시작정확도m', '끝위도', '끝경도', '끝정확도m', '거리m', '칠때그린거리m', '끝난뒤그린거리m', '걸린시간초', '비고'];
   const lines = [head.join(',')];
   for (const r of rounds) for (const row of csvRows(r)) lines.push(row.map(csvEscape).join(','));
   return '﻿' + lines.join('\r\n') + '\r\n';
@@ -500,7 +468,7 @@ function setLockNotice(on){
   const n = nativeApp();
   if (n) { if (!on && n.distanceNotice) n.distanceNotice(null); lastNotice = ''; lastNoticeAt = 0; startGeo(); }
   renderPlay();
-  toast(on ? '잠금화면 거리 알림: 켬 · 화면이 꺼져도 GPS 유지' : '잠금화면 거리 알림: 끔');
+  toast(on ? '잠금화면 거리 알림: 켬' : '잠금화면 거리 알림: 끔');
 }
 let lastNotice = '', lastNoticeAt = 0;
 function updateNotice(){
@@ -512,6 +480,7 @@ function updateNotice(){
   else if (!f) { title = `${h}번홀 · GPS 대기 중`; body = geoError || '위치를 찾는 중입니다'; }
   else {
     const d = fmtNum(distM(f, H.center)); const parts = [];
+    if (state.ui.mark) parts.push(`기준점에서 ${fmtNum(distM(state.ui.mark, f))} ${unitLabel()}`);
     if (H.front) parts.push(`앞 ${fmtNum(distM(f, H.front))}`);
     if (H.back) parts.push(`뒤 ${fmtNum(distM(f, H.back))}`);
     parts.push(`GPS ±${Math.round(f.acc)} m`);
@@ -527,7 +496,15 @@ function renderPlay(){
   const h = state.ui.hole; const H = hole(h);
   $('#holeBtn').textContent = `${h}번홀${H.par ? ` · 파${H.par}` : ''}`;
   $('#unitBtn').textContent = unitLabel();
-  renderClubs(); renderGps(); renderScore();
+  renderGps();
+}
+function renderMark(){
+  const m = state.ui.mark; const f = lastFix;
+  document.body.classList.toggle('measuring', !!m);
+  $('#measureBtn').textContent = m ? '여기서 다시' : '여기서 측정';
+  setHtml($('#markline'), !m ? '' : `<span class="lab">기준점에서</span><b>${f ? fmtNum(distM(m, f)) : '—'}</b><small>${unitLabel()}</small>`);
+  const r = activeRound(); const ms = r ? measuresOf(r) : []; const le = ms[ms.length - 1];
+  $('#last').textContent = le ? `직전 저장 ${le.club || '클럽 없음'} ${fmtDist(le.dist)}` : '';
 }
 function setHtml(el, html){ if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
 function renderGps(){
@@ -554,93 +531,53 @@ function renderGps(){
     if (geoError) txt += ` · ${geoError}`;
   }
   $('#gpsText').textContent = txt;
-  updateNotice();
+  renderMark(); updateNotice();
   const gs = $('#gpsSet'); if (gs) { gs.className = 'gps ' + (f ? (f.acc <= 5 ? 'ok' : f.acc <= 10 ? 'warn' : 'bad') : ''); $('#gpsSetText').textContent = txt; }
 }
-function vsText(vs){ return vs == null ? '' : vs === 0 ? 'E' : (vs > 0 ? '+' : '') + vs; }
-function renderScore(){
-  const r = activeRound(); const h = state.ui.hole; const el = $('#score'); const last = $('#last');
-  if (!r) { el.innerHTML = '<span>라운드 없음 · 클럽을 누르면 시작</span><span></span>'; last.textContent = ''; return; }
-  const t = roundTotals(r); const s = t.st[h];
-  el.innerHTML = `<span>이 홀 <b>${s.strokes}</b>타${s.putts ? ` · 퍼트 ${s.putts}` : ''}${s.done ? ' · 완료' : ''}</span><span>합계 <b>${t.strokes}</b>타${t.vs == null ? '' : ` (${vsText(t.vs)})`} · ${t.done}홀</span>`;
-  const evs = s.events; let txt = '';
-  const le = evs[evs.length - 1];
-  if (le && le.pending) txt = `${le.type === 'holeout' ? '홀아웃' : le.club} 위치 기록 중…`;
-  else {
-    for (let i = evs.length - 1; i >= 0; i--) { const ev = evs[i]; if (ev.type !== 'shot') continue; const sd = shotDistance(r, ev); if (sd.dist != null) { txt = `직전 ${ev.club} ${fmtDist(sd.dist)}`; break; } }
-    if (!txt && le && le.type === 'shot') txt = le.noPos ? `${le.club} 기록됨 · 위치 없음` : `${le.club} 기록됨${le.acc != null ? ` · ±${Math.round(le.acc)} m` : ''}`;
-  }
-  last.textContent = txt;
-}
-function renderClubs(){
-  const el = $('#clubs'); const clubs = state.settings.clubs; const sig = clubs.join('|');
-  if (el.dataset.sig === sig) return; el.dataset.sig = sig; el.innerHTML = '';
-  clubs.forEach(c => { const b = document.createElement('button'); b.textContent = c; b.dataset.club = c; if (isPutter(c)) b.classList.add('full'); b.addEventListener('click', () => tapClub(c)); el.appendChild(b); });
-}
-function flashClub(c){
-  const b = Array.from(document.querySelectorAll('#clubs button')).find(x => x.dataset.club === c); if (!b) return;
-  b.classList.add('flash'); setTimeout(() => b.classList.remove('flash'), 600);
-}
 function openMenu(){
-  const r = activeRound();
   ask({title: '메뉴', buttons: [
-    {label: '빠진 샷 추가', value: 'missed'},
-    {label: '그린 앞·중앙·뒤를 현재 위치로 기록', value: 'green'},
-    {label: '스코어카드', value: 'card'},
+    {label: `자동 홀 넘김: ${state.settings.autoHole ? '켬' : '끔'}`, value: 'auto'},
     ...(nativeApp() && nativeApp().lockScreen ? [
       {label: `잠금화면 거리 알림: ${state.settings.lockNotice ? '켬' : '끔'}`, value: 'notice'},
       {label: `잠금 해제 없이 앱 표시: ${state.settings.lockShow ? '켬' : '끔'}`, value: 'lockshow'}] : []),
     {label: `화면 켜두기: ${state.settings.keepAwake ? '켬' : '끔'}`, value: 'wake'},
-    {label: r ? '라운드 종료' : '새 라운드 시작', value: 'round'},
-    {label: '라운드 기록', value: 'rounds'},
+    {label: '그린·티 좌표를 현재 위치로 기록', value: 'green'},
+    {label: '측정 기록', value: 'rounds'},
     {label: '설정', value: 'settings'},
     {label: '닫기', value: null}]}).then(v => {
     switch (v) {
-      case 'missed': addMissed(); break;
+      case 'auto': state.settings.autoHole = !state.settings.autoHole; save(); autoReset(); syncGeoMode(); toast(state.settings.autoHole ? '자동 홀 넘김: 켬' : '자동 홀 넘김: 끔 · ◀ ▶로 넘기세요'); break;
       case 'green': recordGreenPoint(); break;
-      case 'card': showCard(r ? r.id : null, 'play'); break;
       case 'notice': setLockNotice(!state.settings.lockNotice); break;
       case 'lockshow': state.settings.lockShow = !state.settings.lockShow; save(); applyLockShow(); toast(state.settings.lockShow ? '전원 버튼만 누르면 잠금 해제 없이 앱이 보입니다' : '잠금화면이 먼저 뜹니다'); break;
       case 'wake': state.settings.keepAwake = !state.settings.keepAwake; save(); if (state.settings.keepAwake) requestWake(); else releaseWake(); toast(`화면 켜두기 ${state.settings.keepAwake ? '켬' : '끔'}`); break;
-      case 'round': if (r) endRound(); else { ensureRound(); renderPlay(); } break;
       case 'rounds': nav('rounds'); break;
       case 'settings': nav('settings'); break;
     }
   });
 }
 
-/* ---------- 화면: 스코어카드/라운드 ---------- */
-let cardFrom = 'play';
-function showCard(roundId, from){
-  cardFrom = from || 'play';
-  const r = state.rounds.find(x => x.id === roundId) || activeRound(); const body = $('#cardBody');
-  if (!r) { body.innerHTML = '<div class="hint">라운드가 없습니다.</div>'; nav('card'); return; }
-  const t = roundTotals(r);
-  let html = `<div class="hint">${fmtDate(new Date(r.startedAt))}${r.endedAt ? '' : ' · 진행 중'}</div><table><tr><th>홀</th><th>파</th><th>타수</th><th>±</th><th>퍼트</th></tr>`;
-  for (let h = 1; h <= 18; h++) {
-    const s = t.st[h]; const p = hole(h).par; const played = s.strokes > 0 || s.done; const vs = (played && p != null) ? s.strokes - p : null;
-    html += `<tr><td>${h}</td><td>${p == null ? '' : p}</td><td>${played ? s.strokes : ''}</td><td>${vsText(vs)}</td><td>${played ? s.putts : ''}</td></tr>`;
-  }
-  html += `<tr class="tot"><td>합계</td><td>${t.par || ''}</td><td>${t.strokes}</td><td>${vsText(t.vs)}</td><td>${t.putts}</td></tr></table>`;
-  body.innerHTML = html; nav('card');
-}
+/* ---------- 화면: 측정 기록 ---------- */
 function renderRounds(){
   const body = $('#roundsBody'); body.innerHTML = '';
   const rounds = state.rounds.slice().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const top = document.createElement('div'); top.className = 'rowbtns';
-  const b1 = document.createElement('button'); b1.textContent = '전체 샷 CSV'; b1.onclick = exportAllCsv;
+  const b1 = document.createElement('button'); b1.textContent = '전체 기록 CSV'; b1.onclick = exportAllCsv;
   const b2 = document.createElement('button'); b2.textContent = '전체 백업 JSON'; b2.onclick = exportBackup;
   top.append(b1, b2); body.appendChild(top);
-  if (!rounds.length) { const p = document.createElement('div'); p.className = 'hint'; p.textContent = '아직 라운드 기록이 없습니다.'; body.appendChild(p); return; }
+  if (!rounds.length) { const p = document.createElement('div'); p.className = 'hint'; p.textContent = '아직 저장한 측정이 없습니다. 플레이 화면에서 "여기서 측정" 뒤 "저장"을 누르면 여기에 쌓입니다.'; body.appendChild(p); return; }
   for (const r of rounds) {
-    const t = roundTotals(r); const c = document.createElement('div'); c.className = 'card';
+    const rows = csvRows(r); const c = document.createElement('div'); c.className = 'card';
     const title = document.createElement('div'); title.className = 't';
-    title.innerHTML = `<span>${fmtDate(new Date(r.startedAt))}${r.id === state.activeRoundId ? ' <span class="badge">진행 중</span>' : ''}</span><span>${t.strokes}타${t.vs == null ? '' : ` (${vsText(t.vs)})`} · ${t.done}홀</span>`;
+    title.innerHTML = `<span>${fmtDate(new Date(r.startedAt))}</span><span>기록 ${rows.length}개</span>`;
+    const tbl = document.createElement('div'); tbl.style.display = 'none';
+    tbl.innerHTML = rows.length ? '<table><tr><th>홀</th><th>클럽</th><th>거리</th><th>칠 때 그린</th></tr>' + rows.map(x => `<tr><td>${x[2]}</td><td></td><td>${x[11] === '' ? '' : fmtDist(Number(x[11]))}</td><td>${x[12] === '' ? '' : fmtDist(Number(x[12]))}</td></tr>`).join('') + '</table>' : '<div class="hint">거리 기록이 없습니다.</div>';
+    tbl.querySelectorAll('tr').forEach((tr, i) => { if (i > 0) tr.children[1].textContent = rows[i - 1][4] || '—'; });   // 클럽 이름은 textContent로
     const bs = document.createElement('div'); bs.className = 'rowbtns';
-    const s1 = document.createElement('button'); s1.textContent = '스코어카드'; s1.onclick = () => showCard(r.id, 'rounds');
+    const s1 = document.createElement('button'); s1.textContent = '기록 보기'; s1.onclick = () => { tbl.style.display = tbl.style.display === 'none' ? '' : 'none'; };
     const s2 = document.createElement('button'); s2.textContent = 'CSV'; s2.onclick = () => exportRoundCsv(r);
     const s3 = document.createElement('button'); s3.textContent = '삭제'; s3.className = 'danger'; s3.onclick = () => deleteRound(r);
-    bs.append(s1, s2, s3); c.append(title, bs); body.appendChild(c);
+    bs.append(s1, s2, s3); c.append(title, bs, tbl); body.appendChild(c);
   }
 }
 
@@ -658,7 +595,7 @@ function renderSettings(){
     const coordRow = (f, ph) => `<div class="coordrow"><input type="text" placeholder="${ph}" data-f="${f}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button data-gps="${f}" aria-label="${FIELD_LABEL[f]}을 현재 위치로" title="${FIELD_LABEL[f]}을 현재 위치로">📍</button></div>`;
     row.innerHTML = `<div class="hn">${H.no}번</div><div class="fields">
       <div class="parrow"><input type="number" inputmode="numeric" min="3" max="6" placeholder="파" data-f="par" enterkeyhint="done"><div class="src" data-src></div></div>
-      ${coordRow('center', '그린 중앙 좌표')}${coordRow('front', '앞 (선택)')}${coordRow('back', '뒤 (선택)')}
+      ${coordRow('center', '그린 중앙 좌표')}${coordRow('front', '앞 (선택)')}${coordRow('back', '뒤 (선택)')}${coordRow('tee', '티 (자동 홀 넘김용, 선택)')}
       <div class="warnmsg" data-w></div></div>`;
     paintHoleRow(row, H, warns);
     row.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => onHoleInput(H.no, inp, row)));
@@ -667,7 +604,7 @@ function renderSettings(){
   });
 
   // 클럽
-  const cs = el('div', 'section', `<h2>클럽 목록</h2><div class="hint">한 줄에 하나. 화면의 버튼 순서와 같습니다. 고친 뒤 <b>저장</b>을 누르세요. 이름에 "퍼터"가 들어간 클럽은 거리 계산에서 빠집니다.</div><textarea id="clubsTa" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><div class="rowbtns"><button id="clubsSave" class="primary">저장</button><button id="clubsReset">기본 목록으로</button></div>`);
+  const cs = el('div', 'section', `<h2>클럽 목록</h2><div class="hint">한 줄에 하나. 측정을 저장할 때 고르는 목록입니다. 고친 뒤 <b>저장</b>을 누르세요.</div><textarea id="clubsTa" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><div class="rowbtns"><button id="clubsSave" class="primary">저장</button><button id="clubsReset">기본 목록으로</button></div>`);
   body.appendChild(cs); const ta = cs.querySelector('#clubsTa'); ta.value = s.clubs.join('\n');
   const saveClubs = quiet => {
     const list = Array.from(new Set(ta.value.split('\n').map(x => x.trim()).filter(Boolean)));
@@ -685,10 +622,11 @@ function renderSettings(){
   });
 
   // 표시
-  const us = el('div', 'section', `<h2>표시</h2><div class="switch"><span>거리 단위</span><button id="unitsBtn"></button></div><div class="switch"><span>화면 켜두기<br><span class="hint">앱이 열려 있는 동안 화면이 꺼지지 않음. 주머니에 넣을 땐 전원 버튼으로 끄세요.</span></span><button id="awakeBtn"></button></div>`);
+  const us = el('div', 'section', `<h2>표시</h2><div class="switch"><span>거리 단위</span><button id="unitsBtn"></button></div><div class="switch"><span>자동 홀 넘김<br><span class="hint">다음 홀 티에 도착하거나 그린을 떠나면 다음 홀로 넘깁니다.</span></span><button id="autoBtn"></button></div><div class="switch"><span>화면 켜두기<br><span class="hint">앱이 열려 있는 동안 화면이 꺼지지 않음. 주머니에 넣을 땐 전원 버튼으로 끄세요.</span></span><button id="awakeBtn"></button></div>`);
   body.appendChild(us);
-  const ub = us.querySelector('#unitsBtn'), ab = us.querySelector('#awakeBtn');
-  const paint = () => { ub.textContent = s.units === 'yd' ? '야드' : '미터'; ab.textContent = s.keepAwake ? '켬' : '끔'; };
+  const ub = us.querySelector('#unitsBtn'), ab = us.querySelector('#awakeBtn'), hb = us.querySelector('#autoBtn');
+  const paint = () => { ub.textContent = s.units === 'yd' ? '야드' : '미터'; ab.textContent = s.keepAwake ? '켬' : '끔'; hb.textContent = s.autoHole ? '켬' : '끔'; };
+  hb.onclick = () => { s.autoHole = !s.autoHole; save(); autoReset(); syncGeoMode(); paint(); };
   ub.onclick = () => { s.units = s.units === 'm' ? 'yd' : 'm'; save(); paint(); };
   ab.onclick = () => { s.keepAwake = !s.keepAwake; save(); paint(); if (s.keepAwake) requestWake(); else releaseWake(); };
   paint();
@@ -704,31 +642,32 @@ function renderSettings(){
   });
 
   // 데이터
-  const ds = el('div', 'section', `<h2>데이터</h2><div class="hint">코스 좌표는 다시 넣을 수 있지만 라운드 기록은 되살릴 수 없습니다. 라운드가 끝나면 백업을 내보내세요.</div><div class="rowbtns"><button id="bkBtn">전체 백업 JSON</button><button id="imBtn">JSON 가져오기</button><button id="csvAllBtn">전체 샷 CSV</button></div><div class="rowbtns"><button id="wipeBtn" class="danger">모든 데이터 삭제</button></div>`);
+  const ds = el('div', 'section', `<h2>데이터</h2><div class="hint">코스 좌표는 다시 넣을 수 있지만 측정 기록은 되살릴 수 없습니다. 가끔 백업을 내보내세요.</div><div class="rowbtns"><button id="bkBtn">전체 백업 JSON</button><button id="imBtn">JSON 가져오기</button><button id="csvAllBtn">전체 기록 CSV</button></div><div class="rowbtns"><button id="wipeBtn" class="danger">모든 데이터 삭제</button></div>`);
   body.appendChild(ds);
   ds.querySelector('#bkBtn').onclick = exportBackup;
   ds.querySelector('#imBtn').onclick = () => $('#importFile').click();
   ds.querySelector('#csvAllBtn').onclick = exportAllCsv;
   ds.querySelector('#wipeBtn').onclick = () => ask({title: '모든 데이터 삭제', body: '코스 좌표, 클럽, 모든 라운드 기록을 지웁니다. 되돌릴 수 없습니다. 먼저 백업을 내보내세요.', buttons: [{label: '모두 삭제', value: true, kind: 'danger'}, {label: '취소', value: null}]}).then(v => {
-    if (!v) return; finalizeCapture(); state = defaultState(); save(); startGeo(); renderSettings(); toast('모든 데이터를 지웠습니다');
+    if (!v) return; state = defaultState(); save(); autoReset(); startGeo(); renderSettings(); toast('모든 데이터를 지웠습니다');
   });
 
-  // 기록 규칙
-  body.appendChild(el('div', 'section', `<h2>기록 규칙</h2><div class="hint">· 공 앞에 서서 치기 전에 클럽을 누릅니다. 그 한 번이 위치 기록이고 1타입니다.<br>· 첫 퍼트는 공 옆에서 퍼터를 누르세요. 어프로치 샷의 끝점이 됩니다. 나머지 퍼트는 어디서 눌러도 됩니다.<br>· 홀아웃은 타수를 더하지 않습니다. 컨시드 퍼트도 퍼터를 눌러야 타수에 들어갑니다.<br>· OB·워터·언플레이어블은 벌타 버튼. 직전 샷 거리는 비워집니다.<br>· 치기 전 누르는 걸 잊었으면 메뉴의 "빠진 샷 추가"를 지금 샷의 클럽을 누르기 전에 넣습니다.<br>· 그린 좌표: 그 지점에 서서 설정의 📍 버튼이나 플레이 화면 메뉴의 "현재 위치로 기록"을 누르면 됩니다. 그린 중앙에서 표시 거리가 GPS 정확도보다 크게 나오면 좌표가 틀린 것입니다.</div>`));
+  // 쓰는 법
+  body.appendChild(el('div', 'section', `<h2>쓰는 법</h2><div class="hint">· 화면의 큰 숫자가 지금 홀 그린 중앙까지 거리입니다.<br>· 샷 거리를 재려면 공 앞에서 <b>여기서 측정</b>을 누르고 친 뒤 공까지 걸어갑니다. 기준점에서 거리가 실시간으로 보입니다.<br>· 남기고 싶으면 공 앞에서 <b>저장</b>을 누르고 클럽을 고릅니다. 그 자리가 다음 기준점이 됩니다. 안 남기려면 그냥 두거나 <b>측정 끝</b>을 누릅니다.<br>· 홀은 다음 홀 티에 도착하거나 그린을 떠나면 자동으로 넘어갑니다. 틀리면 안내의 되돌리기나 ◀ ▶로 고칩니다.<br>· 티 좌표가 없는 홀은 그 홀에서 처음 측정을 시작한 자리를 티로 기억합니다. 위 표의 티 칸 📍로 직접 넣어도 됩니다.<br>· 그린 좌표: 그 지점에 서서 📍 버튼이나 메뉴의 "현재 위치로 기록"을 누르면 됩니다.</div>`));
 }
 function shortDate(iso){ const d = new Date(iso); return isNaN(d) ? '' : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function srcText(H){
   const parts = [];
-  for (const [k, lab] of [['center', '중앙'], ['front', '앞'], ['back', '뒤']]) {
+  for (const [k, lab] of [['center', '중앙'], ['front', '앞'], ['back', '뒤'], ['tee', '티']]) {
     const p = H[k]; if (!p) continue;
     if (p.src === 'gps') parts.push(`${lab} GPS ${shortDate(p.t)}${p.acc != null ? ` ±${Math.round(p.acc)}m` : ''}`);
     else if (p.src === 'default') parts.push(`${lab} 초기값`);
+    else if (p.src === 'auto') parts.push(`${lab} 자동 ${shortDate(p.t)}`);
   }
   return parts.join(' · ');
 }
 function paintHoleRow(row, H, warns){
   row.querySelector('[data-f="par"]').value = H.par == null ? '' : H.par;
-  for (const k of ['center', 'front', 'back']) row.querySelector(`[data-f="${k}"]`).value = coordInputText(H[k]);
+  for (const k of ['center', 'front', 'back', 'tee']) row.querySelector(`[data-f="${k}"]`).value = coordInputText(H[k]);
   row.querySelector('[data-src]').textContent = srcText(H);
   row.querySelector('[data-w]').textContent = ((warns || courseWarnings())[H.no] || []).join(' · ');
 }
@@ -742,7 +681,7 @@ function onHoleInput(no, inp, row){
   const raw = inp.value.trim();
   if (!raw) { H[f] = null; save(); refreshWarns(); return; }
   const p = parseCoord(raw, regionBox());
-  const label = f === 'center' ? '중앙' : f === 'front' ? '앞' : '뒤';
+  const label = f === 'center' ? '중앙' : f === 'front' ? '앞' : f === 'back' ? '뒤' : '티';
   if (p.error) { w.textContent = `${label} 좌표 인식 불가: ${p.error}`; return; }
   H[f] = {lat: p.lat, lon: p.lon, src: 'manual', t: new Date().toISOString()};
   inp.value = coordInputText(H[f]); save();
@@ -760,21 +699,22 @@ function refreshWarns(extra){
 
 /* ---------- 시작 ---------- */
 function boot(){
-  $('#prevHole').onclick = () => { state.ui.hole = (state.ui.hole + 16) % 18 + 1; save(); lastNoticeAt = 0; renderPlay(); };
-  $('#nextHole').onclick = () => { state.ui.hole = state.ui.hole % 18 + 1; save(); lastNoticeAt = 0; renderPlay(); };
+  $('#prevHole').onclick = () => setHole((state.ui.hole + 16) % 18 + 1);
+  $('#nextHole').onclick = () => setHole(state.ui.hole % 18 + 1);
   $('#holeBtn').onclick = pickHole;
   $('#unitBtn').onclick = () => { state.settings.units = state.settings.units === 'm' ? 'yd' : 'm'; save(); renderPlay(); };
   $('#menuBtn').onclick = openMenu;
   applyLockShow();
-  $('#undoBtn').onclick = undo;
-  $('#penBtn').onclick = addPenalty;
-  $('#holeoutBtn').onclick = () => holeOut();
+  $('#measureBtn').onclick = startMeasure;
+  $('#saveBtn').onclick = saveMeasure;
+  $('#endBtn').onclick = endMeasure;
+  startCheck = Date.now() - (state.ui.lastUse || 0) > 3 * 3600000; state.ui.lastUse = Date.now();   // 다음 저장 때 함께 기록된다
+  autoReset();
   document.querySelectorAll('[data-nav]').forEach(b => { b.onclick = () => nav(b.dataset.nav); });
-  $('#cardBack').onclick = () => nav(cardFrom || 'play');
   $('#importFile').addEventListener('change', onImportFile);
   renderPlay(); startGeo(); requestWake();
   setInterval(renderGps, 500);
   if (!nativeApp() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
-window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, holeStats, roundTotals, shotDistance, importData, backupJson, renderPlay, startGeo};
+window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, get auto(){ return auto; }};
 boot();

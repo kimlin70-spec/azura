@@ -1,4 +1,4 @@
-/* 브라우저에서 GPS를 흉내 내어 거리 표시, 샷 기록, CSV, 좌표 파서를 검증한다.
+/* 브라우저에서 GPS를 흉내 내어 거리 표시, 측정, 자동 홀 넘김, CSV, 좌표 파서를 검증한다.
    실행: node tests/e2e.cjs  (Chromium + Playwright 필요) */
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 const {chromium} = require('playwright');
@@ -46,69 +46,97 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok((await text('#distblock .fb')).startsWith('앞 '), '앞 거리 표시');
   if (shotDir) await page.screenshot({path: path.join(shotDir, 'play-before.png')});
 
-  // 2) 샷 기록 흐름
-  await page.getByRole('button', {name: '드라이버', exact: true}).click(); await sleep(300);
-  ok((await text('#score')).includes('이 홀 1타'), '드라이버 탭 → 1타');
-  ok((await text('#last')).startsWith('드라이버 기록됨'), '첫 샷은 기록됨 표시');
+  // 2) 측정: 여기서 측정 → 실시간 거리 → 저장(클럽) → 그 자리가 다음 기준점, 되돌리기, 클럽 없이 저장, 측정 끝
+  const vis = () => page.evaluate(() => ({measuring: document.body.classList.contains('measuring'), save: getComputedStyle(document.getElementById('saveBtn')).display, end: getComputedStyle(document.getElementById('endBtn')).display, btn: document.getElementById('measureBtn').textContent}));
+  let v0 = await vis();
+  ok(!v0.measuring && v0.save === 'none' && v0.end === 'none' && v0.btn === '여기서 측정' && (await page.locator('#clubs').count()) === 0 && (await page.locator('#score').count()) === 0, `처음 화면: 큰 버튼 "여기서 측정" 하나, 클럽 그리드·타수 줄 없음 ${JSON.stringify(v0)}`);
+  await page.evaluate(() => { const h = window.__azura.state.settings.course.holes; h[0].tee = null; h[2].tee = null; window.__azura.save(); });
+  await page.locator('#measureBtn').click(); await sleep(250);
+  v0 = await vis();
+  ok(v0.measuring && v0.save !== 'none' && v0.end !== 'none' && v0.btn === '여기서 다시' && (await num('#markline b')) === 0, `측정 시작: 기준점에서 0 m, 저장·측정 끝 버튼 표시 ${JSON.stringify(v0)}`);
+  const tee1 = await page.evaluate(() => window.__azura.state.settings.course.holes[0].tee);
+  ok(tee1 && tee1.src === 'auto' && near(tee1.lat, TEE.lat, 1e-9), '티 좌표 없는 홀의 첫 측정(그린에서 100 m 넘음) → 티로 기억(src auto)');
   await setPos(P2);
-  await page.getByRole('button', {name: '7번 아이언', exact: true}).click(); await sleep(300);
   const d1 = await hav(TEE, P2);
-  ok((await text('#last')) === `직전 드라이버 ${Math.round(d1)} m`, `직전 샷 거리 표시 (${Math.round(d1)} m)`);
-  await page.getByRole('button', {name: '벌타', exact: true}).click(); await sleep(200);
-  ok((await text('#score')).includes('이 홀 3타'), '벌타 → 3타');
-  await setPos(P3);
-  await page.getByRole('button', {name: '49도', exact: true}).click(); await sleep(300);
-  ok((await text('#last')) === `직전 드라이버 ${Math.round(d1)} m`, '벌타 뒤 샷은 7번 아이언 거리를 만들지 않음');
-  await setPos(P4);
-  await page.getByRole('button', {name: '퍼터', exact: true}).click(); await sleep(300);
-  const d3 = await hav(P3, P4);
-  ok((await text('#last')) === `직전 49도 ${Math.round(d3)} m`, `첫 퍼트 위치가 어프로치 끝점 (${Math.round(d3)} m)`);
-  await page.getByRole('button', {name: '퍼터', exact: true}).click(); await sleep(100);
-  ok((await text('#score')).includes('이 홀 5타'), '0.7초 안 같은 클럽 재탭은 무시');
-  await sleep(800);
-  await page.getByRole('button', {name: '퍼터', exact: true}).click(); await sleep(300);
-  ok((await text('#score')).includes('이 홀 6타 · 퍼트 2'), '두 번째 퍼트 → 6타, 퍼트 2');
-  if (shotDir) await page.screenshot({path: path.join(shotDir, 'play-mid.png')});
-  await setPos(G);
-  await page.getByRole('button', {name: '홀아웃', exact: true}).click(); await sleep(400);
-  ok((await text('#holeBtn')).startsWith('2번홀'), '홀아웃 → 2번홀로 이동');
-  ok((await text('#score')).includes('합계 6타 (+2) · 1홀'), '합계 6타, +2');
-
-  // 3) 되돌리기와 복구
-  await page.getByRole('button', {name: '되돌리기', exact: true}).click(); await sleep(200);
-  ok((await text('#holeBtn')).startsWith('1번홀'), '홀아웃 되돌리기 → 1번홀');
-  await page.getByRole('button', {name: '복구', exact: true}).click(); await sleep(200);
-  ok((await text('#holeBtn')).startsWith('2번홀'), '복구 → 2번홀');
-
-  // 4) 홀아웃 누락 확인창: 2번홀에서 퍼터 뒤 멀리서 드라이버
-  await page.getByRole('button', {name: '퍼터', exact: true}).click(); await sleep(300);
-  await setPos({lat: -17.6745, lon: 49.502}); // 2번홀 그린에서 약 167 m
+  ok((await num('#markline b')) === Math.round(d1) && near(await num('#distblock .num'), Math.round(await hav(P2, G)), 1), `걸어가면 기준점에서 ${Math.round(d1)} m 실시간 표시, 그린 거리도 함께`);
+  await page.locator('#saveBtn').click(); await sleep(250);
+  ok((await text('#modal')).includes(`${Math.round(d1)} m 저장`) && (await page.locator('#modal .clubpick button').count()) === 13 && /클럽 없이 저장/.test(await text('#modal')), '저장 창: 거리, 클럽 13개, 클럽 없이 저장');
   await page.getByRole('button', {name: '드라이버', exact: true}).click(); await sleep(300);
-  ok((await text('#modal')).includes('홀아웃을 안 누른 것 같습니다'), '홀아웃 누락 확인창');
-  await page.getByRole('button', {name: /2번홀 홀아웃하고 3번홀에 기록/}).click(); await sleep(300);
-  ok((await text('#holeBtn')).startsWith('3번홀'), '확인 → 2번홀 홀아웃, 3번홀에 기록');
-  ok((await text('#score')).includes('이 홀 1타'), '3번홀 1타');
+  let ev = await page.evaluate(() => { const r = window.__azura.state.rounds; return {n: r.length, evs: r[0] ? r[0].events : []}; });
+  const e0 = ev.evs[0];
+  ok(ev.n === 1 && ev.evs.length === 1 && e0.type === 'measure' && e0.club === '드라이버' && e0.hole === 1 && near(e0.dist, d1, 0.1) && near(e0.lat0, TEE.lat, 1e-9) && near(e0.lat, P2.lat, 1e-9) && near(e0.dtg0, d0, 0.1) && near(e0.dtg, await hav(P2, G), 0.1), `저장 한 줄: 클럽, 시작점·끝점, 거리, 칠 때·끝난 뒤 그린 거리 ${JSON.stringify(e0)}`);
+  ok((await text('#last')) === `직전 저장 드라이버 ${Math.round(d1)} m` && (await num('#markline b')) === 0 && (await vis()).measuring, '저장 뒤: 직전 저장 표시, 그 자리가 다음 기준점(0 m)');
+  await page.getByRole('button', {name: '되돌리기', exact: true}).click(); await sleep(250);
+  ok((await page.evaluate(() => window.__azura.state.rounds[0].events.length)) === 0 && (await num('#markline b')) === Math.round(d1) && (await text('#last')) === '', '되돌리기: 기록 삭제, 기준점 원래대로');
+  await page.locator('#saveBtn').click(); await sleep(200); await page.getByRole('button', {name: '클럽 없이 저장', exact: true}).click(); await sleep(300);
+  ok((await page.evaluate(() => window.__azura.state.rounds[0].events[0].club)) === null && (await text('#last')) === `직전 저장 클럽 없음 ${Math.round(d1)} m`, '클럽 없이 저장');
+  await page.locator('#saveBtn').click(); await sleep(200); await page.getByRole('button', {name: '취소', exact: true}).click(); await sleep(200);
+  ok((await page.evaluate(() => window.__azura.state.rounds[0].events.length)) === 1, '저장 창 취소 → 기록 안 생김');
+  await page.locator('#endBtn').click(); await sleep(200);
+  ok(!(await vis()).measuring && (await text('#markline')) === '' && (await page.evaluate(() => window.__azura.state.ui.mark)) === null, '측정 끝 → 기준점 없음');
+  await setPos(P2, 30);
+  await page.locator('#measureBtn').click(); await sleep(200);
+  ok(!(await vis()).measuring && /정확도 ±30 m/.test(await text('#toast')), 'GPS 정확도 30 m면 측정 시작 거부');
+  if (shotDir) { await setPos(P2, 4); await page.locator('#measureBtn').click(); await setPos(P3); await page.screenshot({path: path.join(shotDir, 'play-mid.png')}); await page.locator('#endBtn').click(); }
 
-  // 4b) 모든 위치 이벤트가 완료되고 위치를 가짐 (누락 확인으로 만든 홀아웃 제외)
-  await sleep(300);
-  const bad = await page.evaluate(() => window.__azura.state.rounds.flatMap(r => r.events).filter(e => (e.type === 'shot' || e.type === 'holeout') && (e.pending || (e.lat == null && !(e.type === 'holeout' && e.noPos)))).map(e => `${e.hole}:${e.type}:${e.club || ''}`));
-  ok(bad.length === 0, `모든 샷·홀아웃에 위치 기록됨 ${bad.length ? JSON.stringify(bad) : ''}`);
+  // 3) 자동 홀 넘김 ① 다음 홀 티 도착. 현재 홀을 친 흔적(그린 60 m 안)이 있어야 하고, 연속 두 번 맞아야 한다
+  const T2 = {lat: -17.6795, lon: 49.5006};            // 2번홀 티: 1번홀 그린에서 약 85 m
+  const jit = (p, k) => ({lat: p.lat + k * 0.00001, lon: p.lon});
+  await page.evaluate(([T2]) => { const s = window.__azura.state; s.settings.course.holes[1].tee = {lat: T2.lat, lon: T2.lon, src: 'manual', t: 'x'}; window.__azura.save(); }, [T2]);
+  await setPos(P2, 4); await setPos(T2); await setPos(jit(T2, 1)); await setPos(jit(T2, 2));
+  ok((await text('#holeBtn')).startsWith('1번홀'), '그린 근처에 간 적 없이 다음 티에 서면 넘기지 않음');
+  await setPos(P4); await setPos(jit(P4, 1));                                   // 그린 위(60 m 안) → 친 흔적
+  await page.locator('#measureBtn').click(); await sleep(200);                   // 측정 중이던 기준점은 넘어갈 때 지워진다
+  await setPos(T2);
+  ok((await text('#holeBtn')).startsWith('1번홀'), '티 위치 한 번으로는 아직 안 넘김');
+  await setPos(jit(T2, 1));
+  ok((await text('#holeBtn')).startsWith('2번홀') && /2번홀로 넘어감/.test(await text('#toast')) && !(await vis()).measuring, `티에 도착(연속 두 번) → 2번홀로 넘어감, 기준점 지움 (${await text('#holeBtn')})`);
+  await page.getByRole('button', {name: '되돌리기', exact: true}).click(); await sleep(200);
+  ok((await text('#holeBtn')).startsWith('1번홀') && (await vis()).measuring, '되돌리기 → 1번홀, 기준점 복구');
+  await setPos(jit(T2, 2)); await setPos(jit(T2, 3)); await setPos(jit(T2, 4));
+  ok((await text('#holeBtn')).startsWith('1번홀'), '되돌린 홀에서는 다시 자동으로 넘기지 않음');
+  await page.locator('#endBtn').click(); await page.locator('#nextHole').click(); await sleep(200);
+  ok((await text('#holeBtn')).startsWith('2번홀'), '▶ 수동 넘김');
 
-  // 5) CSV
+  // 4) 자동 홀 넘김 ② 티 좌표가 없으면 그린에 머문 뒤 떠날 때 (검사에서는 머무는 시간을 1초로 줄임)
+  const G2 = {lat: -17.676, lon: 49.502}, AWAY = {lat: -17.6768, lon: 49.502};  // AWAY: 그린에서 약 89 m
+  await page.evaluate(() => { window.__azura.AUTO.dwellMs = 1000; });
+  await setPos(G2); await setPos(AWAY); await setPos(jit(AWAY, 1)); await setPos(jit(AWAY, 2));
+  ok((await text('#holeBtn')).startsWith('2번홀'), '그린을 스치기만 하면(머문 시간 부족) 넘기지 않음');
+  for (let k = 0; k < 6; k++) await setPos(jit(G2, k));                         // 그린 위에서 1.5초
+  ok((await text('#holeBtn')).startsWith('2번홀'), '그린 위에 있는 동안은 그대로');
+  await setPos(AWAY);
+  await setPos(jit(AWAY, 1));
+  ok((await text('#holeBtn')).startsWith('3번홀') && /3번홀로 넘어감/.test(await text('#toast')), `그린에 머문 뒤 45 m 넘게 떠남 → 3번홀 (${await text('#holeBtn')})`);
+  // 꺼 두면 넘기지 않음
+  await page.evaluate(() => { const s = window.__azura.state; s.settings.autoHole = false; s.ui.hole = 2; window.__azura.save(); window.__azura.renderPlay(); });
+  for (let k = 0; k < 6; k++) await setPos(jit(G2, k));
+  await setPos(AWAY); await setPos(jit(AWAY, 1)); await setPos(jit(AWAY, 2));
+  ok((await text('#holeBtn')).startsWith('2번홀'), '자동 홀 넘김을 끄면 넘기지 않음');
+  await page.locator('#nextHole').click(); await sleep(200);                    // 이후 검사는 3번홀, 자동 넘김 끈 상태
+
+  // 5) CSV: 측정 한 줄 + 예전 방식 라운드는 같은 표로 변환
+  await page.evaluate(() => { const s = window.__azura.state; s.rounds.push({id: 'legacy', startedAt: '2026-11-28T11:34:00.000Z', endedAt: '2026-11-28T15:00:00.000Z', startHole: 1, events: [
+    {id: 'a', t: '2026-11-28T11:34:03.000Z', hole: 1, type: 'shot', club: '드라이버', lat: -17.683, lon: 49.5, acc: 4.9, dtg: 333.6},
+    {id: 'b', t: '2026-11-28T11:36:22.000Z', hole: 1, type: 'shot', club: '7번 아이언', lat: -17.6815, lon: 49.5, acc: 3, dtg: 166.8},
+    {id: 'c', t: '2026-11-28T11:37:00.000Z', hole: 1, type: 'penalty'},
+    {id: 'd', t: '2026-11-28T11:38:50.000Z', hole: 1, type: 'shot', club: '퍼터', lat: -17.68002, lon: 49.50001, acc: 3.4, dtg: 2},
+    {id: 'e', t: '2026-11-28T11:40:53.000Z', hole: 1, type: 'holeout', lat: -17.68, lon: 49.5, acc: 4}]}); window.__azura.save(); });
   const csv = await page.evaluate(() => window.__azura.csvText(window.__azura.state.rounds));
   const rows = csv.replace(/^﻿/, '').trim().split('\r\n').map(l => l.split(','));
-  ok(rows[0].length === 15 && rows[0][12] === '샷거리m', 'CSV 머리글');
-  const r = rows.slice(1);
   const col = (row, name) => row[rows[0].indexOf(name)];
-  ok(col(r[0], '클럽') === '드라이버' && near(parseFloat(col(r[0], '샷거리m')), d1, 0.2) && near(parseFloat(col(r[0], '칠때그린거리m')), d0, 0.2), 'CSV 드라이버: 샷거리·칠때그린거리');
-  ok(near(parseFloat(col(r[0], '끝난뒤그린거리m')), await hav(P2, G), 0.2), 'CSV 드라이버: 끝난뒤그린거리');
-  ok(col(r[1], '클럽') === '7번 아이언' && col(r[1], '샷거리m') === '' && col(r[1], '비고') === '다음 벌타', 'CSV 7번 아이언: 벌타로 거리 없음');
-  ok(col(r[2], '종류') === '벌타' && col(r[2], '샷번호') === '3', 'CSV 벌타 행, 샷번호 3');
-  ok(col(r[3], '클럽') === '49도' && near(parseFloat(col(r[3], '샷거리m')), d3, 0.2), 'CSV 49도 거리');
-  ok(col(r[4], '클럽') === '퍼터' && col(r[4], '샷거리m') === '' && col(r[4], '비고') === '퍼트', 'CSV 퍼터: 거리 비움');
-  ok(col(r[6], '종류') === '홀아웃' && col(r[6], '홀타수') === '6' && col(r[6], '샷번호') === '', 'CSV 홀아웃 행');
-  ok(col(r[8], '종류') === '홀아웃' && col(r[8], '비고') === '위치없음', 'CSV 누락 확인으로 만든 홀아웃은 위치없음');
-  ok(r.every(x => x.length === 15), 'CSV 모든 행 15열');
+  ok(csv.charCodeAt(0) === 0xFEFF && rows[0].length === 16 && rows[0].join(',') === '날짜,시각,홀,파,클럽,시작위도,시작경도,시작정확도m,끝위도,끝경도,끝정확도m,거리m,칠때그린거리m,끝난뒤그린거리m,걸린시간초,비고', 'CSV 머리글 16열, BOM');
+  const r = rows.slice(1);
+  ok(r.length === 2 && r.every(x => x.length === 16), `CSV 줄 수: 측정 1 + 예전 방식 샷 1 (${r.length})`);
+  ok(col(r[0], '클럽') === '' && col(r[0], '홀') === '1' && col(r[0], '파') === '4' && near(parseFloat(col(r[0], '거리m')), d1, 0.2) && col(r[0], '시작위도') === TEE.lat.toFixed(6) && col(r[0], '끝위도') === P2.lat.toFixed(6) && near(parseFloat(col(r[0], '칠때그린거리m')), d0, 0.2) && col(r[0], '비고') === '', 'CSV 측정 줄: 시작·끝 좌표, 거리, 그린 거리');
+  ok(col(r[1], '클럽') === '드라이버' && near(parseFloat(col(r[1], '거리m')), d1, 0.2) && col(r[1], '걸린시간초') === '139' && col(r[1], '비고') === '예전 방식 기록', 'CSV 예전 라운드: 다음 탭까지를 한 줄로(벌타 앞 샷과 퍼터는 제외)');
+
+  // 5b) 측정 기록 화면
+  await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '측정 기록', exact: true}).click(); await sleep(300);
+  ok((await page.locator('#roundsBody .card').count()) === 2 && /기록 1개/.test(await text('#roundsBody')), '측정 기록 화면: 날짜별 카드 2개');
+  await page.locator('#roundsBody .card').first().getByRole('button', {name: '기록 보기', exact: true}).click(); await sleep(150);
+  ok(/드라이버|—/.test(await page.locator('#roundsBody .card').first().locator('table').innerText()), '기록 보기: 홀·클럽·거리 표');
+  await page.locator('#s-rounds [data-nav="play"]').click(); await sleep(150);
 
   // 6) 좌표 파서
   const P = async (s, box) => page.evaluate(([s, box]) => window.__azura.parseCoord(s, box), [s, box || null]);
@@ -147,8 +175,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // 7c) 플레이 메뉴에서 앞·중앙·뒤 선택 기록
   await page.locator('#s-settings [data-nav="play"]').click(); await sleep(200);
   await setPos(PF, 3);
-  await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '그린 앞·중앙·뒤를 현재 위치로 기록', exact: true}).click(); await sleep(200);
-  ok(/GPS 정확도 ±3 m/.test(await text('#modal')) && /뒤 · 아직 없음/.test(await text('#modal')), '메뉴 기록창: 정확도와 현재 값 표시');
+  await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '그린·티 좌표를 현재 위치로 기록', exact: true}).click(); await sleep(200);
+  ok(/GPS 정확도 ±3 m/.test(await text('#modal')) && /뒤 · 아직 없음/.test(await text('#modal')) && /티 · 아직 없음/.test(await text('#modal')), '메뉴 기록창: 정확도와 현재 값 표시, 티 항목');
   await page.getByRole('button', {name: /^뒤 · /}).click(); await sleep(250);
   const back3 = await page.evaluate(() => window.__azura.state.settings.course.holes[2].back);
   ok(back3 && near(back3.lat, PF.lat, 1e-9) && near(back3.lon, PF.lon, 1e-9) && back3.src === 'gps', '메뉴 기록: 3번홀 뒤 좌표 저장');
@@ -166,7 +194,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.getByRole('button', {name: '취소', exact: true}).click(); await sleep(150);
   ok((await page.evaluate(() => window.__azura.state.settings.clubs.length)) === 4, '클럽: 취소하면 그대로');
   await page.locator('#s-settings [data-nav="play"]').click(); await sleep(200);
-  ok((await page.locator('#clubs button').count()) === 4, '플레이 화면 클럽 버튼 4개로 바뀜');
+  await setPos(PF, 4); await page.locator('#measureBtn').click(); await sleep(150); await page.locator('#saveBtn').click(); await sleep(200);
+  ok((await page.locator('#modal .clubpick button').count()) === 4, '저장 창의 클럽이 4개로 바뀜');
+  await page.getByRole('button', {name: '취소', exact: true}).click(); await sleep(150);
   await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '설정', exact: true}).click(); await sleep(300);
   await page.getByRole('button', {name: '기본 목록으로', exact: true}).click(); await page.getByRole('button', {name: '되돌리기', exact: true}).click(); await sleep(200);
   ok((await page.evaluate(() => window.__azura.state.settings.clubs.length)) === 13, '클럽: 기본 13개로 복원');
@@ -189,10 +219,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const res = await page.evaluate(([bk]) => { bk.rounds.push({id: 'other', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T04:00:00Z', startHole: 1, events: []}); return window.__azura.importData(bk, 'rounds'); }, [bk]);
   ok(res && res.added === 1 && res.replaced === 0, '가져오기: 새 라운드 1 추가, 기존 유지');
 
-  // 9) 새로고침 뒤 유지
+  // 9) 새로고침 뒤 홀·기준점 유지
   await page.reload(); await sleep(500);
-  ok((await text('#holeBtn')).startsWith('3번홀') && (await text('#score')).includes('이 홀 1타'), '새로고침 뒤 라운드·홀 유지');
-  if (shotDir) { await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '스코어카드', exact: true}).click(); await sleep(300); await page.screenshot({path: path.join(shotDir, 'scorecard.png')}); }
+  ok((await text('#holeBtn')).startsWith('3번홀') && (await page.evaluate(() => document.body.classList.contains('measuring'))) && (await num('#markline b')) === 0, '새로고침 뒤 홀과 측정 기준점 유지');
+
+  // 10) 오랜만에 열었을 때 1번 티에 서 있으면 1번홀로 맞춤
+  await page.evaluate(() => { const s = window.__azura.state; s.settings.autoHole = true; s.ui.hole = 7; s.ui.mark = null; s.ui.lastUse = 0; window.__azura.save(); });
+  await ctx.setGeolocation({latitude: TEE.lat, longitude: TEE.lon, accuracy: 4});
+  await page.reload(); await sleep(700);
+  ok((await text('#holeBtn')).startsWith('1번홀') && /1번홀 티입니다/.test(await text('#toast')), `3시간 넘게 지나 1번 티에서 열면 1번홀로 (${await text('#holeBtn')})`);
 
   ok(errors.length === 0, `페이지 오류 없음 ${errors.length ? JSON.stringify(errors) : ''}`);
   await browser.close(); server.close();

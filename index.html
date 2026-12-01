@@ -48,8 +48,18 @@ textarea{min-height:140px}
 .clubs button{min-height:52px;font-size:16px;font-weight:700;line-height:1.15;padding:4px 2px;word-break:keep-all;white-space:normal}
 .clubs button.full{grid-column:1/-1}
 .clubs button.flash{background:var(--accent);color:#fff;border-color:var(--accent)}
-.actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:0 12px 12px}
-.actions button{min-height:56px;font-size:18px;font-weight:700}
+.actions{display:grid;grid-template-columns:1fr;gap:6px;padding:0 12px 12px}
+.actions button{min-height:72px;font-size:22px;font-weight:800}
+.actions #saveBtn,.actions #endBtn{display:none}
+body.measuring .actions{grid-template-columns:1fr 1.3fr 1fr}
+body.measuring .actions button{font-size:19px}
+body.measuring .actions #saveBtn{display:block;background:var(--accent);color:#fff;border-color:var(--accent)}
+body.measuring .actions #endBtn{display:block}
+body.measuring .actions #measureBtn{background:var(--btn);color:var(--fg);border-color:var(--line)}
+.markline{text-align:center;min-height:0;font-variant-numeric:tabular-nums}
+.markline .lab{display:block;font-size:16px;color:var(--muted)}
+.markline b{font-size:clamp(44px,17vw,84px);font-weight:800;line-height:1.05;color:var(--accent)}
+.markline small{font-size:20px;font-weight:600;color:var(--muted);margin-left:4px}
 .badge{display:inline-block;background:#fff6e5;color:var(--warn);border:1px solid var(--warn);border-radius:8px;padding:2px 8px;font-size:13px;font-weight:700;vertical-align:middle}
 .section{border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px}
 .section h2{margin:0;font-size:18px}
@@ -104,14 +114,13 @@ tr.tot td{font-weight:800}
   <div class="content">
     <div class="distblock" id="distblock"></div>
     <div class="gps" id="gps"><span class="dot"></span><span id="gpsText">GPS 대기 중…</span></div>
-    <div class="score" id="score"></div>
+    <div class="markline" id="markline"></div>
     <div class="last" id="last"></div>
-    <div class="clubs" id="clubs"></div>
   </div>
   <div class="actions">
-    <button id="undoBtn">되돌리기</button>
-    <button id="penBtn" class="warn">벌타</button>
-    <button id="holeoutBtn" class="primary">홀아웃</button>
+    <button id="measureBtn" class="primary">여기서 측정</button>
+    <button id="saveBtn">저장</button>
+    <button id="endBtn">측정 끝</button>
   </div>
 </section>
 <section class="screen" id="s-settings">
@@ -119,12 +128,8 @@ tr.tot td{font-weight:800}
   <div class="content" id="settingsBody"></div>
 </section>
 <section class="screen" id="s-rounds">
-  <div class="topbar"><button data-nav="play" aria-label="뒤로">◀</button><div class="title">라운드 기록</div><span style="width:44px"></span></div>
+  <div class="topbar"><button data-nav="play" aria-label="뒤로">◀</button><div class="title">측정 기록</div><span style="width:44px"></span></div>
   <div class="content" id="roundsBody"></div>
-</section>
-<section class="screen" id="s-card">
-  <div class="topbar"><button id="cardBack" aria-label="뒤로">◀</button><div class="title">스코어카드</div><span style="width:44px"></span></div>
-  <div class="content" id="cardBody"></div>
 </section>
 <div id="toast"></div>
 <div id="modal"></div>

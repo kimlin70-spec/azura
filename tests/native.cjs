@@ -351,10 +351,25 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       await pushLoc((await watcherIds())[0], onC); await sleep(400);
       const after = await callsOf('BackgroundGeolocation', 'addWatcher');
       ok(after.length === before.length + 1 && !!after[after.length - 1].options.backgroundMessage && (await watcherIds()).length === 1, '코스 안에 들어오면 bg 워처로 바뀜(화면이 꺼져도 자동 홀 넘김이 동작하도록)');
+      // 화면이 꺼진 지 90분이 넘으면 위치가 안 들어와도(타이머) fg 워처로 내려 GPS 서비스를 끈다. 측정 기준점이 남아 있어도 같다
+      await page.evaluate(() => { window.__azura.state.ui.mark = {lat: 0, lon: 0, acc: 4, t: new Date().toISOString(), hole: 1, dtg: null};
+        Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); document.dispatchEvent(new Event('visibilitychange')); });
+      await sleep(800);
+      ok((await callsOf('BackgroundGeolocation', 'addWatcher')).length === after.length, '화면이 꺼진 직후에는 bg 워처 유지');
+      await page.evaluate(() => { window.__realNow = Date.now; Date.now = () => window.__realNow() + 91 * 60000; });
+      await sleep(800);
+      const idle = await callsOf('BackgroundGeolocation', 'addWatcher');
+      ok(idle.length === after.length + 1 && !('backgroundMessage' in idle[idle.length - 1].options) && (await watcherIds()).length === 1, '화면이 꺼진 지 91분 → 위치가 안 와도 fg 워처로 내려감(측정 기준점이 남아 있어도)');
+      await page.evaluate(() => { Date.now = window.__realNow; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
+      await sleep(500);
+      const back = await callsOf('BackgroundGeolocation', 'addWatcher');
+      ok(!!back[back.length - 1].options.backgroundMessage && (await watcherIds()).length === 1, '화면을 다시 켜면 bg 워처로 돌아옴');
+      await page.evaluate(() => { window.__azura.state.ui.mark = null; window.__azura.save(); });
+      const after2 = await callsOf('BackgroundGeolocation', 'addWatcher');
       await page.evaluate(() => { window.__azura.state.settings.autoHole = false; window.__azura.save(); });
       await pushLoc((await watcherIds())[0], onC); await sleep(400);
       const end = await callsOf('BackgroundGeolocation', 'addWatcher');
-      ok(end.length === after.length + 1 && !('backgroundMessage' in end[end.length - 1].options) && (await watcherIds()).length === 1, '자동 홀 넘김을 끄면 fg 워처로 돌아감');
+      ok(end.length === after2.length + 1 && !('backgroundMessage' in end[end.length - 1].options) && (await watcherIds()).length === 1, '자동 홀 넘김을 끄면 fg 워처로 돌아감');
     }
 
     // 13) 오류 없음, safe-area 스타일은 안드로이드(inset 0)에서 아무 영향 없음

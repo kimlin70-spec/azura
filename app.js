@@ -45,7 +45,7 @@ function defaultState(){
       units: 'm', keepAwake: false, lockShow: true, lockNotice: false, autoHole: true, clubs: CLUBS_DEFAULT.slice(), testPos: null,
       course: { name: 'Azura Golf Resort', holes: Array.from({length: 18}, (_, i) => defaultHole(i)) }
     },
-    rounds: [], activeRoundId: null, ui: {hole: 1, mark: null, lastUse: 0}
+    rounds: [], activeRoundId: null, ui: {hole: 1, mark: null, holeSince: 0}
   };
 }
 let state = load();
@@ -53,15 +53,19 @@ function load(){
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return defaultState();
-    const s = JSON.parse(raw); const d = defaultState();
-    s.settings = Object.assign(d.settings, s.settings || {});
-    if (!s.settings.course || !Array.isArray(s.settings.course.holes) || s.settings.course.holes.length !== 18) s.settings.course = d.settings.course;
-    if (!Array.isArray(s.settings.clubs) || !s.settings.clubs.length) s.settings.clubs = CLUBS_DEFAULT.slice();
-    s.settings.course.holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = defaultTee(i); });
-    s.rounds = Array.isArray(s.rounds) ? s.rounds : [];
-    s.ui = Object.assign(d.ui, s.ui || {});
-    return s;
+    return normalize(JSON.parse(raw));
   } catch (e) { console.error(e); return defaultState(); }
+}
+/* 예전 버전이 저장한 상태나 예전 백업에 빠진 설정·코스·클럽·티를 기본값으로 채운다 */
+function normalize(s){
+  const d = defaultState();
+  s.settings = Object.assign(d.settings, s.settings || {});
+  if (!s.settings.course || !Array.isArray(s.settings.course.holes) || s.settings.course.holes.length !== 18) s.settings.course = d.settings.course;
+  if (!Array.isArray(s.settings.clubs) || !s.settings.clubs.length) s.settings.clubs = CLUBS_DEFAULT.slice();
+  s.settings.course.holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = defaultTee(i); });
+  s.rounds = Array.isArray(s.rounds) ? s.rounds : [];
+  s.ui = Object.assign(d.ui, s.ui || {});
+  return s;
 }
 function save(){ try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { console.error(e); toast('저장 실패: 저장공간을 확인하세요'); } }
 function uid(){ return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10)); }
@@ -105,14 +109,21 @@ function onFix(p){
   geoError = null;
   const t = Math.min(p.timestamp || Date.now(), Date.now());
   lastFix = {lat: p.coords.latitude, lon: p.coords.longitude, acc: (p.coords.accuracy == null ? 99 : p.coords.accuracy), t};
-  onCourse = distM(lastFix, courseCenter()) <= 1500;
+  onCourse = distM(lastFix, courseCenter()) <= (onCourse ? 1800 : 1500);    // 경계에서 워처가 켜졌다 꺼졌다 하지 않게 여유를 둔다
+  const m = state.ui.mark; if (m && !(Date.now() - new Date(m.t) < LONG_MS)) endMeasure();   // 끝내지 않고 둔 기준점은 3시간 뒤 버린다
   startTeeCheck(lastFix); autoHoleCheck(lastFix); syncGeoMode();
   renderGps();
 }
-/* 화면이 꺼져도 GPS를 유지할 조건(앱 전용): 잠금화면 거리 알림을 켰거나, 측정 중이거나,
-   자동 홀 넘김이 켜져 있고 코스 안(1.5 km)이며 최근 90분 안에 앱을 만졌을 때. 조건이 바뀌면 워처를 바꾼다. */
+/* 화면이 꺼져도 GPS를 유지할 조건(앱 전용): 잠금화면 거리 알림을 켰거나,
+   측정 중이거나 자동 홀 넘김이 켜진 채 코스 안(1.5 km)에 있으면서 화면이 켜져 있거나 꺼진 지 90분이 안 됐을 때.
+   조건이 바뀌면 워처를 바꾼다. 위치가 안 들어와도 꺼지도록 0.5초 타이머에서도 확인한다. */
+const LONG_MS = 3 * 3600000;      // 이만큼 지난 기준점은 버리고, 홀이 이만큼 그대로였으면 새 라운드로 본다
 let bgMode = false, onCourse = false, lastActive = Date.now();
-function wantBg(){ const st = state.settings; return !!(st.lockNotice || state.ui.mark || (st.autoHole && onCourse && Date.now() - lastActive < 90 * 60000)); }
+function wantBg(){
+  const st = state.settings;
+  const recent = document.visibilityState === 'visible' || Date.now() - lastActive < 90 * 60000;
+  return !!(st.lockNotice || (recent && (state.ui.mark || (st.autoHole && onCourse))));
+}
 function syncGeoMode(){ if (!nativeApp() || state.settings.testPos) return; if (wantBg() !== bgMode) startGeo(); }
 function courseCenter(){
   const cs = state.settings.course.holes.filter(h => h.center).map(h => h.center);
@@ -125,7 +136,7 @@ function onGeoErr(e){
 }
 function fixAge(){ return lastFix ? Math.max(0, Date.now() - lastFix.t) : Infinity; }
 function freshFix(maxAge){ return (lastFix && fixAge() <= (maxAge || 6000)) ? lastFix : null; }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { lastActive = Date.now(); startGeo(); requestWake(); } });
+document.addEventListener('visibilitychange', () => { lastActive = Date.now(); if (document.visibilityState === 'visible') { startGeo(); requestWake(); } });
 
 let wakeLock = null;
 async function requestWake(){
@@ -200,31 +211,32 @@ function measuresOf(round){ return (round.events || []).filter(e => e.type === '
 
 /* ---------- 자동 홀 넘김 ----------
    이 코스는 그린과 티를 여러 홀이 같이 쓰므로 "가장 가까운 홀"로 고르지 않고, 현재 홀에서 다음 홀로만 넘긴다.
-   ① 홀을 끝냈다는 증거: 그린 30 m 안에 45초 넘게 머묾(퍼팅). 그 뒤 다음 홀 티 20 m 안에 들어오거나 그린에서 45 m 넘게 멀어지면 넘긴다.
-   ② 화면이 꺼져 있어 그린에 머문 것을 못 봤을 때: 1분 넘게 위치가 끊겼다가 켜진 직후(30초) 다음 홀 티 20 m 안에 서 있으면 넘긴다.
-      단 이 홀이 된 지 3분이 지났고, 두 홀의 티가 60 m 넘게 떨어져 있거나 이 홀 티에서 120 m 넘게 나간 적이 있어야 한다.
-   공통: GPS 정확도 15 m 이하, 티 판정은 그린 30 m 밖에서만, 조건이 연속 두 번 맞아야 넘긴다. 넘긴 뒤 되돌리면 그 홀에서는 다시 넘기지 않는다. */
-const AUTO = {teeR: 20, dwellR: 30, dwellMs: 45000, leaveR: 45, gapMs: 60000, wakeMs: 30000, minHoleMs: 180000, farR: 120, teeApart: 60, accMax: 15};
+   ① 홀을 끝냈다는 증거: 그린 30 m 안에 1분 넘게 머묾(퍼팅). 그 뒤 다음 홀 티 20 m 안에 들어오면 넘긴다.
+      티에 들르지 않아도 그린에서 80 m 넘게 멀어지면 넘긴다(다음 홀 티 좌표가 없으면 45 m).
+   ② 그린에 머문 것을 못 봤을 때(화면이 꺼져 있었거나 앱이 새로 뜸): 1분 넘게 위치가 끊겼다가 다시 들어온 뒤 2분 안에
+      다음 홀 티 20 m 안에 서 있으면 넘긴다. 단 이 홀이 된 지 3분이 지났어야 한다.
+   공통: GPS 정확도 15 m 이하인 새 위치만 쓰고, 티 판정은 그린 30 m 밖에서만, 조건이 연속 두 번 맞아야 넘긴다.
+   창(클럽 고르기·메뉴)이 떠 있는 동안에는 넘기지 않는다. 넘긴 뒤 되돌리면 그 홀에서는 다시 넘기지 않는다. */
+const AUTO = {teeR: 20, dwellR: 30, dwellMs: 60000, leaveR: 45, leaveFarR: 80, gapMs: 60000, wakeMs: 120000, minHoleMs: 180000, accMax: 15};
 let auto = null, prevFixT = null;
-function autoReset(){ auto = {hole: state.ui.hole, dwell: 0, lastNear: false, far: false, wake: null, teeHits: 0, leaveHits: 0, blocked: false}; }
+function autoReset(){ auto = {hole: state.ui.hole, dwell: 0, lastNear: false, wake: null, teeHits: 0, leaveHits: 0, blocked: false}; }
 function autoHoleCheck(f){
   if (!auto || auto.hole !== state.ui.hole) autoReset();
-  const gap = prevFixT == null ? 0 : Math.max(f.t - prevFixT, 0); prevFixT = f.t;
-  if (gap >= AUTO.gapMs) auto.wake = f.t;                              // 위치가 오래 끊겼다가 다시 들어옴(화면이 꺼져 있었음)
-  if (!state.settings.autoHole || auto.blocked || f.acc > AUTO.accMax) return;
-  const h = state.ui.hole; const c = holeCenter(h); const own = hole(h).tee; const next = hole(h % 18 + 1).tee;
+  if (f.acc > AUTO.accMax || (prevFixT != null && f.t <= prevFixT)) return;   // 부정확하거나 같은 위치가 다시 온 것은 없는 셈 친다
+  const gap = prevFixT == null ? Infinity : f.t - prevFixT; prevFixT = f.t;
+  if (gap >= AUTO.gapMs) auto.wake = f.t;                              // 위치가 오래 끊겼다가 다시 들어옴(화면이 꺼져 있었거나 앱이 새로 뜸)
+  if (!state.settings.autoHole || auto.blocked) return;
+  const h = state.ui.hole; const c = holeCenter(h); const next = hole(h % 18 + 1).tee;
   const dG = c ? distM(f, c) : null;
   const nearGreen = dG != null && dG <= AUTO.dwellR;
   if (nearGreen && auto.lastNear) auto.dwell += Math.min(gap, 5000);   // 앞뒤 위치가 모두 그린 근처일 때만 센다. 긴 공백은 5초만 인정
   auto.lastNear = nearGreen;
-  if (own && distM(f, own) > AUTO.farR) auto.far = true;
   const finished = auto.dwell >= AUTO.dwellMs;
-  const woke = auto.wake != null && f.t - auto.wake <= AUTO.wakeMs;
-  const weak = woke && Date.now() - (state.ui.holeSince || 0) >= AUTO.minHoleMs && (auto.far || !own || !next || distM(own, next) > AUTO.teeApart);
+  const weak = auto.wake != null && f.t - auto.wake <= AUTO.wakeMs && Date.now() - (state.ui.holeSince || 0) >= AUTO.minHoleMs;
   const atNextTee = !!next && !nearGreen && distM(f, next) <= AUTO.teeR;
   auto.teeHits = atNextTee && (finished || weak) ? auto.teeHits + 1 : 0;
-  auto.leaveHits = finished && dG > AUTO.leaveR ? auto.leaveHits + 1 : 0;
-  if (auto.teeHits >= 2 || auto.leaveHits >= 2) advanceHole();
+  auto.leaveHits = finished && dG > (next ? AUTO.leaveFarR : AUTO.leaveR) ? auto.leaveHits + 1 : 0;
+  if ((auto.teeHits >= 2 || auto.leaveHits >= 2) && !$('#modal').classList.contains('show')) advanceHole();
 }
 function advanceHole(){
   const from = state.ui.hole; const hadMark = state.ui.mark; const hadSince = state.ui.holeSince;
@@ -232,13 +244,15 @@ function advanceHole(){
   toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.mark = hadMark; state.ui.holeSince = hadSince; save(); autoReset(); auto.blocked = true; lastNoticeAt = 0; renderPlay(); }});
 }
 function setHole(no){ state.ui.hole = no; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); lastNoticeAt = 0; syncGeoMode(); renderPlay(); }
-/* 오랜만에(3시간 넘게) 앱을 열었을 때 1번이나 10번 티에 서 있으면 그 홀로 맞춘다 */
-let startCheck = false;
+/* 홀이 3시간 넘게 그대로였으면 새 라운드로 본다. 그때 1번이나 10번 티에 서 있으면 그 홀로 맞춘다.
+   홀이 된 시각은 그대로 둬서, 첫 홀을 넘기기 전까지는 다른 쪽 티로 옮겨 서면 다시 맞춘다(지나가다 잘못 맞춘 것을 스스로 고침). */
 function startTeeCheck(f){
-  if (!startCheck || f.acc > AUTO.accMax) return;
-  startCheck = false;
-  if (!state.settings.autoHole) return;
-  for (const no of [1, 10]) { const t = hole(no).tee; if (t && distM(f, t) <= 25 && state.ui.hole !== no) { setHole(no); toast(`${no}번홀 티입니다. ${no}번홀로 맞췄습니다`); return; } }
+  const since = state.ui.holeSince || 0;
+  if (!state.settings.autoHole || f.acc > AUTO.accMax || Date.now() - since < LONG_MS) return;
+  for (const no of [1, 10]) {
+    const t = hole(no).tee;
+    if (t && distM(f, t) <= 25 && state.ui.hole !== no) { setHole(no); state.ui.holeSince = since; save(); toast(`${no}번홀 티입니다. ${no}번홀로 맞췄습니다`); return; }
+  }
 }
 
 const FIELD_LABEL = {center: '그린 중앙', front: '그린 앞', back: '그린 뒤', tee: '티'};
@@ -430,11 +444,7 @@ function importData(data, mode){
     const i = state.rounds.findIndex(x => x.id === r.id);
     if (i < 0) { state.rounds.push(r); added++; } else if (r.events.length > state.rounds[i].events.length) { state.rounds[i] = r; replaced++; }
   }
-  if (mode === 'all' && data.settings) {
-    const d = defaultState().settings; state.settings = Object.assign(d, data.settings);
-    if (!state.settings.course || !Array.isArray(state.settings.course.holes) || state.settings.course.holes.length !== 18) state.settings.course = d.course;
-    if (!Array.isArray(state.settings.clubs) || !state.settings.clubs.length) state.settings.clubs = CLUBS_DEFAULT.slice();
-  }
+  if (mode === 'all' && data.settings) { state.settings = data.settings; normalize(state); }
   save(); return {added, replaced};
 }
 function onImportFile(e){
@@ -563,7 +573,7 @@ function openMenu(){
 /* ---------- 화면: 측정 기록 ---------- */
 function renderRounds(){
   const body = $('#roundsBody'); body.innerHTML = '';
-  const rounds = state.rounds.slice().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const rounds = state.rounds.filter(r => r.events.length).sort((a, b) => b.startedAt.localeCompare(a.startedAt));   // 저장을 되돌려 빈 날은 숨긴다
   const top = document.createElement('div'); top.className = 'rowbtns';
   const b1 = document.createElement('button'); b1.textContent = '전체 기록 CSV'; b1.onclick = exportAllCsv;
   const b2 = document.createElement('button'); b2.textContent = '전체 백업 JSON'; b2.onclick = exportBackup;
@@ -712,12 +722,11 @@ function boot(){
   $('#saveBtn').onclick = saveMeasure;
   $('#endBtn').onclick = endMeasure;
   $('#markline').addEventListener('click', e => { const b = e.target.closest('#teeHere'); if (b && Number(b.dataset.hole) === state.ui.hole) setPointFromGps(state.ui.hole, 'tee'); });
-  startCheck = Date.now() - (state.ui.lastUse || 0) > 3 * 3600000; state.ui.lastUse = Date.now();   // 다음 저장 때 함께 기록된다
   autoReset();
   document.querySelectorAll('[data-nav]').forEach(b => { b.onclick = () => nav(b.dataset.nav); });
   $('#importFile').addEventListener('change', onImportFile);
   renderPlay(); startGeo(); requestWake();
-  setInterval(renderGps, 500);
+  setInterval(() => { renderGps(); syncGeoMode(); }, 500);
   if (!nativeApp() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, get auto(){ return auto; }};

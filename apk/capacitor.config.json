@@ -4,7 +4,8 @@
   "webDir": "www",
   "backgroundColor": "#ffffff",
   "android": {
-    "allowMixedContent": false
+    "allowMixedContent": false,
+    "useLegacyBridge": true
   },
   "plugins": {
     "SystemBars": {

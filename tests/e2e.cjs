@@ -27,7 +27,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const ctx = await browser.newContext({viewport: {width: 360, height: 740}, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
     geolocation: {latitude: TEE.lat, longitude: TEE.lon, accuracy: 4}, permissions: ['geolocation'], serviceWorkers: 'block', locale: 'ko-KR'});
   const page = await ctx.newPage();
-  const errors = []; page.on('pageerror', e => errors.push(String(e))); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  const errors = []; page.on('pageerror', e => errors.push(String(e))); page.on('console', m => { if (m.type() === 'error' && !/navigator\.vibrate/.test(m.text())) errors.push(m.text()); });   // 새로 뜬 직후(터치 전) 진동은 브라우저가 막고 알림만 남긴다
   const setPos = async (p, acc = 4) => { await ctx.setGeolocation({latitude: p.lat, longitude: p.lon, accuracy: acc}); await sleep(250); };
   const text = sel => page.locator(sel).innerText();
   const num = async sel => parseFloat((await text(sel)).replace(/[^\d.]/g, ''));
@@ -36,7 +36,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.goto(base);
   // 코스 데이터 심기: 1번홀 파4, 2번홀 좌표
   await page.evaluate(([G]) => { const s = window.__azura.state; s.settings.course.holes[0].par = 4; s.settings.course.holes[0].center = {lat: G.lat, lon: G.lon, src: 'manual', t: 'x'};
-    s.settings.course.holes[0].front = {lat: G.lat - 0.0001, lon: G.lon, src: 'manual', t: 'x'}; s.settings.course.holes[1].par = 3; s.settings.course.holes[1].center = {lat: -17.676, lon: 49.502, src: 'manual', t: 'x'}; window.__azura.save(); }, [G]);
+    s.settings.course.holes[0].front = {lat: G.lat - 0.0001, lon: G.lon, src: 'manual', t: 'x'}; s.settings.course.holes[1].par = 3; s.settings.course.holes[1].center = {lat: -17.676, lon: 49.502, src: 'manual', t: 'x'}; s.ui.holeSince = Date.now(); window.__azura.save(); }, [G]);
   await page.reload(); await sleep(600);
 
   // 1) 거리 표시
@@ -140,6 +140,33 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   for (let k = 0; k < 6; k++) await setPos(jit(G2, k));
   await setPos(AWAY); await setPos(jit(AWAY, 1)); await setPos(jit(AWAY, 2));
   ok((await text('#holeBtn')).startsWith('2번홀'), '자동 홀 넘김을 끄면 넘기지 않음');
+
+  // 4c) 다음 홀 티 좌표가 있으면 그린에서 80 m 넘게 떠나야 넘김(그린 옆 어프로치로는 안 넘어감). 창이 떠 있는 동안은 미룬다
+  const MID = {lat: -17.67655, lon: 49.502};           // 2번홀 그린에서 약 61 m
+  await page.evaluate(() => { window.__azura.state.settings.autoHole = true; });
+  await setHole2(0);
+  for (let k = 0; k < 6; k++) await setPos(jit(G2, k));
+  await setPos(MID); await setPos(jit(MID, 1)); await setPos(jit(MID, 2));
+  ok((await text('#holeBtn')).startsWith('2번홀'), '다음 티 좌표가 있으면 그린에서 61 m 떨어져도 넘기지 않음');
+  await page.locator('#holeBtn').click(); await sleep(200);
+  await setPos(AWAY); await setPos(jit(AWAY, 1)); await setPos(jit(AWAY, 2));
+  ok((await page.evaluate(() => window.__azura.state.ui.hole)) === 2, '홀 선택 창이 떠 있는 동안에는 넘기지 않음');
+  await page.getByRole('button', {name: '닫기', exact: true}).click(); await sleep(200);
+  await setPos(jit(AWAY, 3));
+  ok((await text('#holeBtn')).startsWith('3번홀') && /3번홀로 넘어감/.test(await text('#toast')), `창을 닫으면 넘김: 그린에서 89 m → 3번홀 (${await text('#holeBtn')})`);
+
+  // 4d) 정확도가 나쁜 위치는 머문 시간에 세지 않음
+  await setHole2(0);
+  for (let k = 0; k < 6; k++) await setPos(jit(G2, k), 16);
+  await setPos(AWAY); await setPos(jit(AWAY, 1)); await setPos(jit(AWAY, 2));
+  ok((await text('#holeBtn')).startsWith('2번홀'), '정확도 16 m 위치로는 그린에 머문 것으로 치지 않음');
+
+  // 4e) 끝내지 않고 둔 기준점은 3시간 뒤 버림
+  await page.evaluate(([AWAY]) => { const s = window.__azura.state; s.ui.mark = {lat: AWAY.lat, lon: AWAY.lon, acc: 4, t: new Date(Date.now() - 4 * 3600000).toISOString(), hole: 2, dtg: 89}; window.__azura.save(); window.__azura.renderPlay(); }, [AWAY]);
+  ok((await vis()).measuring, '기준점이 있으면 측정 중 화면');
+  await setPos(jit(AWAY, 4));
+  ok(!(await vis()).measuring && (await page.evaluate(() => window.__azura.state.ui.mark)) === null, '4시간 지난 기준점은 다음 위치에서 버림 → 티에서 거리로');
+  await page.evaluate(() => { const s = window.__azura.state; s.settings.autoHole = false; s.settings.course.holes[2].tee = null; s.ui.hole = 2; window.__azura.save(); window.__azura.renderPlay(); });
   await page.locator('#nextHole').click(); await sleep(200);                    // 이후 검사는 3번홀, 자동 넘김 끈 상태
 
   // 5) CSV: 측정 한 줄 + 예전 방식 라운드는 같은 표로 변환
@@ -245,16 +272,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const bk = await page.evaluate(() => JSON.parse(window.__azura.backupJson()));
   const res = await page.evaluate(([bk]) => { bk.rounds.push({id: 'other', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T04:00:00Z', startHole: 1, events: []}); return window.__azura.importData(bk, 'rounds'); }, [bk]);
   ok(res && res.added === 1 && res.replaced === 0, '가져오기: 새 라운드 1 추가, 기존 유지');
+  await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '측정 기록', exact: true}).click(); await sleep(300);
+  ok((await page.locator('#roundsBody .card').count()) === 2, '측정 기록 화면: 기록이 0개인 날은 보이지 않음');
+  await page.locator('#s-rounds [data-nav]').first().click(); await sleep(200);
+  const oldTee = await page.evaluate(([bk]) => { delete bk.settings.course.holes[3].tee; delete bk.settings.course.holes[5].tee; delete bk.settings.autoHole; window.__azura.importData(bk, 'all'); const st = window.__azura.state.settings; return {t4: st.course.holes[3].tee, t6: st.course.holes[5].tee, auto: st.autoHole}; }, [bk]);
+  ok(oldTee.t4 && oldTee.t4.src === 'default' && oldTee.t6 === null && oldTee.auto === true, '예전 백업(티 칸 없음) 가져오기: 바로 기본 티와 기본 설정이 채워짐');
 
   // 9) 새로고침 뒤 홀·기준점 유지
   await page.reload(); await sleep(500);
   ok((await text('#holeBtn')).startsWith('3번홀') && (await page.evaluate(() => document.body.classList.contains('measuring'))) && (await num('#markline b')) === 0, '새로고침 뒤 홀과 측정 기준점 유지');
 
-  // 10) 오랜만에 열었을 때 1번 티에 서 있으면 1번홀로 맞춤
-  await page.evaluate(() => { const s = window.__azura.state; s.settings.autoHole = true; s.ui.hole = 7; s.ui.mark = null; s.ui.lastUse = 0; window.__azura.save(); });
-  await ctx.setGeolocation({latitude: TEE.lat, longitude: TEE.lon, accuracy: 4});
-  await page.reload(); await sleep(700);
-  ok((await text('#holeBtn')).startsWith('1번홀') && /1번홀 티입니다/.test(await text('#toast')), `3시간 넘게 지나 1번 티에서 열면 1번홀로 (${await text('#holeBtn')})`);
+  // 10) 홀이 3시간 넘게 그대로였으면(새 라운드) 1번이나 10번 티에 서 있을 때 그 홀로 맞춤. 새로고침 없이도, 첫 홀을 넘기기 전에는 다시 맞춤
+  const T10 = {lat: -17.6837, lon: 49.5};              // 10번홀 티: 1번홀 티에서 약 78 m
+  await setPos(P2);
+  await page.evaluate(([T10]) => { const s = window.__azura.state; s.settings.autoHole = true; s.settings.course.holes[9].tee = {lat: T10.lat, lon: T10.lon, src: 'manual', t: 'x'}; s.ui.hole = 7; s.ui.mark = null; s.ui.holeSince = Date.now() - 4 * 3600000; window.__azura.save(); window.__azura.renderPlay(); }, [T10]);
+  await setPos(T10);
+  ok((await text('#holeBtn')).startsWith('10번홀') && /10번홀 티입니다/.test(await text('#toast')), `홀이 4시간 그대로였고 10번 티에 섬 → 10번홀 (${await text('#holeBtn')})`);
+  await setPos(TEE);
+  ok((await text('#holeBtn')).startsWith('1번홀') && /1번홀 티입니다/.test(await text('#toast')), `첫 홀을 넘기기 전 1번 티로 옮겨 서면 1번홀로 다시 맞춤 (${await text('#holeBtn')})`);
+  await page.locator('#nextHole').click(); await sleep(200);
+  await setPos(T10); await setPos(jit(T10, 1));
+  ok((await text('#holeBtn')).startsWith('2번홀'), '라운드 중(홀을 바꾼 지 3시간 안)에는 1번·10번 티를 지나가도 그대로');
+  // 11) 앱이 새로 뜬 직후 다음 홀 티에 서 있으면 넘김(볼 때마다 다시 뜨는 웹앱). 이 홀이 된 지 3분 안이면 그대로
+  const bootAt = async ago => { await page.evaluate(([T3, ago]) => { const s = window.__azura.state; s.settings.course.holes[2].tee = {lat: T3.lat, lon: T3.lon, src: 'manual', t: 'x'}; s.ui.hole = 2; s.ui.holeSince = Date.now() - ago; window.__azura.save(); }, [T3, ago]);
+    await ctx.setGeolocation({latitude: T3.lat, longitude: T3.lon, accuracy: 4}); await page.reload(); await sleep(700); await setPos(jit(T3, 1)); await setPos(jit(T3, 2)); };
+  await bootAt(0);
+  ok((await text('#holeBtn')).startsWith('2번홀'), '새로 뜬 직후 다음 티여도 이 홀이 된 지 3분 안이면 그대로');
+  await bootAt(240000);
+  ok((await text('#holeBtn')).startsWith('3번홀'), `새로 뜬 직후 다음 티에 서 있음 → 3번홀 (${await text('#holeBtn')})`);
 
   ok(errors.length === 0, `페이지 오류 없음 ${errors.length ? JSON.stringify(errors) : ''}`);
   await browser.close(); server.close();

@@ -22,6 +22,7 @@
   const KeepAwake = plugin('KeepAwake');
   const Notif = isAndroid ? plugin('LocalNotifications') : null;
   const Lock = isAndroid ? plugin('AzuraLock') : null;   // apk/android의 자체 플러그인: 잠금화면 위에 앱 표시
+  const Voice = isAndroid ? plugin('AzuraVoice') : null; // apk/android의 자체 플러그인: 내장 음성으로 읽기
   const say = (msg, action) => { if (typeof window.toast === 'function') window.toast(msg, action); else console.log(msg); };
   const errText = e => (e && e.message) || String(e);
 
@@ -219,6 +220,15 @@
     return noticeQueue;
   }
 
+  /* ---------- 음성 안내 (안드로이드) ----------
+     speak(text): 내장 한국어 음성으로 읽는다(미디어 음량). status(): {ready, korean, volume 0~1, battery} 또는 null.
+     openSettings(): 이 앱의 정보 화면(배터리 설정이 있는 곳)을 연다. */
+  const voice = {
+    speak(text){ return Voice.speak({text: String(text)}).catch(e => console.warn('AzuraNative: 음성 실패: ' + errText(e))); },
+    status(){ return Voice.status().catch(() => null); },
+    openSettings(){ return Voice.openAppSettings().catch(() => {}); }
+  };
+
   /* ---------- 화면 켜두기 ---------- */
   function keepAwake(on){ return (on ? KeepAwake.keepAwake() : KeepAwake.allowSleep()).catch(() => {}); }
 
@@ -231,7 +241,7 @@
     App.minimizeApp().catch(() => {});
   });
 
-  // 잠금화면 표시·거리 알림은 안드로이드에만 있다. iOS에서는 속성 자체를 두지 않아 app.js가 메뉴 항목을 보여주지 않는다.
-  window.AzuraNative = Object.assign({isNative: true, platform, geo, exportFile, keepAwake}, isAndroid ? {lockScreen, distanceNotice} : {});
+  // 잠금화면 표시·거리 알림·음성 안내는 안드로이드에만 있다. iOS에서는 속성 자체를 두지 않아 app.js가 메뉴 항목을 보여주지 않는다.
+  window.AzuraNative = Object.assign({isNative: true, platform, geo, exportFile, keepAwake}, isAndroid ? {lockScreen, distanceNotice, voice} : {});
   console.log('AzuraNative ready ' + platform);
 })();

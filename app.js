@@ -39,6 +39,7 @@ const POINT_KEYS = ['center', 'front', 'back', 'tee'];
 function fillDefaults(h, i){
   POINT_KEYS.forEach((k, n) => { const d = defaultPoint(i, n + 1); if (d && (!h[k] || h[k].src === 'default')) h[k] = d; });
 }
+function emptyCourse(){ return {name: '연습 코스', holes: Array.from({length: 18}, (_, i) => ({no: i + 1, par: null, center: null, front: null, back: null, tee: null}))}; }
 const $ = s => document.querySelector(s);
 
 /* ---------- 상태 ---------- */
@@ -46,7 +47,8 @@ function defaultState(){
   return {
     schema: 1,
     settings: {
-      units: 'm', keepAwake: false, lockShow: true, lockNotice: false, autoHole: true, clubs: CLUBS_DEFAULT.slice(), testPos: null,
+      units: 'm', keepAwake: false, lockShow: true, lockNotice: false, autoHole: true, voice: false, clubs: CLUBS_DEFAULT.slice(), testPos: null,
+      practice: false, courseAlt: null,      // 연습 코스를 쓰는 동안 courseAlt에 실제 코스를 넣어 둔다(끄면 서로 바꾼다)
       course: { name: 'Azura Golf Resort', holes: Array.from({length: 18}, (_, i) => defaultHole(i)) }
     },
     rounds: [], activeRoundId: null, ui: {hole: 1, mark: null, holeSince: 0}
@@ -64,9 +66,12 @@ function load(){
 function normalize(s){
   const d = defaultState();
   s.settings = Object.assign(d.settings, s.settings || {});
-  if (!s.settings.course || !Array.isArray(s.settings.course.holes) || s.settings.course.holes.length !== 18) s.settings.course = d.settings.course;
+  const okCourse = c => !!c && Array.isArray(c.holes) && c.holes.length === 18;
+  const st = s.settings; st.practice = !!st.practice;
+  if (st.practice) { if (!okCourse(st.course)) st.course = emptyCourse(); if (!okCourse(st.courseAlt)) st.courseAlt = d.settings.course; }
+  else { if (!okCourse(st.course)) st.course = d.settings.course; if (!okCourse(st.courseAlt)) st.courseAlt = null; }
   if (!Array.isArray(s.settings.clubs) || !s.settings.clubs.length) s.settings.clubs = CLUBS_DEFAULT.slice();
-  s.settings.course.holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = null; fillDefaults(h, i); });
+  (st.practice ? st.courseAlt : st.course).holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = null; fillDefaults(h, i); });
   s.rounds = Array.isArray(s.rounds) ? s.rounds : [];
   s.ui = Object.assign(d.ui, s.ui || {});
   return s;
@@ -131,19 +136,19 @@ function onFix(p){
   const near = distM(f, courseCenter()) <= (onCourse ? 1800 : 1500);    // 경계에서 워처가 켜졌다 꺼졌다 하지 않게 여유를 둔다
   if (near || f.ok) onCourse = near;                                    // 부정확한 위치 하나로 "코스 밖"이 되어 GPS가 꺼지지 않게 한다
   const m = state.ui.mark; if (m && !(now - new Date(m.t) < LONG_MS)) endMeasure();   // 끝내지 않고 둔 기준점은 3시간 뒤 버린다
-  if (f.ok) { startTeeCheck(f); autoHoleCheck(f); }
+  if (f.ok) { startTeeCheck(f); autoHoleCheck(f); voiceCheck(f); }
   syncGeoMode();
   renderGps();
 }
 /* 화면이 꺼져도 GPS를 유지할 조건(앱 전용): 잠금화면 거리 알림을 켰거나,
-   측정 중이거나 자동 홀 넘김이 켜진 채 코스 안(1.5 km)에 있으면서 화면이 켜져 있거나 꺼진 지 90분이 안 됐을 때.
+   측정 중이거나 자동 홀 넘김·음성 안내가 켜진 채 코스 안(1.5 km)에 있으면서 화면이 켜져 있거나 꺼진 지 90분이 안 됐을 때.
    조건이 바뀌면 워처를 바꾼다. 위치가 안 들어와도 꺼지도록 0.5초 타이머에서도 확인한다. */
 const LONG_MS = 3 * 3600000;      // 이만큼 지난 기준점은 버리고, 홀이 이만큼 그대로였으면 새 라운드로 본다
 let bgMode = false, onCourse = false, lastActive = Date.now();
 function wantBg(){
   const st = state.settings;
   const recent = document.visibilityState === 'visible' || Date.now() - lastActive < 90 * 60000;
-  return !!(st.lockNotice || (recent && (state.ui.mark || (st.autoHole && onCourse))));
+  return !!(st.lockNotice || (recent && (state.ui.mark || ((st.autoHole || st.voice) && onCourse))));
 }
 function syncGeoMode(){ if (!nativeApp() || state.settings.testPos) return; if (wantBg() !== bgMode) startGeo(); }
 function courseCenter(){
@@ -294,6 +299,67 @@ function startTeeCheck(f){
     const t = hole(no).tee;
     if (t && distM(f, t) <= 25 && state.ui.hole !== no) { setHole(no); state.ui.holeSince = since; save(); toast(`${no}번홀 티입니다. ${no}번홀로 맞췄습니다`); return; }
   }
+}
+
+/* ---------- 음성 안내 (안드로이드 앱) ----------
+   폰을 주머니에 넣은 채 쓰려는 기능. 위치가 들어올 때마다 본다(타이머가 아니라서 화면이 꺼져 있어도 같다).
+   ① 티 도착: 지금 홀의 티 20 m 안에 5초 머물면 "N번 홀, 그린까지 D미터입니다". 홀마다 한 번.
+      홀 번호는 자동 홀 넘김이 정하므로 "다음 홀 티에서만" 말하게 된다.
+   ② 멈춤: 직전에 안내한 자리에서 50 m 넘게 움직인 뒤 10초 서 있으면(8 m 안) "그린까지 D미터입니다".
+      같은 자리에서는 다시 말하지 않고, 그린 30 m 안에서는 말하지 않는다.
+   GPS 정확도 15 m보다 나쁜 위치는 버린다. 위치가 5초 넘게 끊겼으면 머문 시간을 처음부터 다시 센다. */
+const VOICE = {teeR: 20, teeMs: 5000, stillR: 8, stillMs: 10000, moveR: 50, greenR: 30, accMax: 15, gapMs: 5000};
+let voice = null;
+const speaker = () => { const n = nativeApp(); return n && n.voice ? n.voice : null; };
+function voiceReset(){ voice = {hole: state.ui.hole, teeSaid: false, teeFrom: null, still: null, anchor: null, lastT: null}; }
+function speak(text){ const v = speaker(); if (v) v.speak(text); }
+function distWords(m){ return `${fmtNum(m)}${state.settings.units === 'yd' ? '야드' : '미터'}`; }
+function voiceCheck(f){
+  if (!state.settings.voice || !speaker()) return;
+  if (!voice || voice.hole !== state.ui.hole) voiceReset();
+  if (f.acc > VOICE.accMax || (voice.lastT != null && f.t <= voice.lastT)) return;
+  const gap = voice.lastT == null ? Infinity : f.t - voice.lastT; voice.lastT = f.t;
+  const h = state.ui.hole, H = hole(h), c = H.center; if (!c) return;
+  const dG = distM(f, c); const atTee = !!H.tee && distM(f, H.tee) <= VOICE.teeR;
+  if (!voice.anchor) voice.anchor = f;
+  if (atTee && !voice.teeSaid) {
+    if (voice.teeFrom == null || gap > VOICE.gapMs) voice.teeFrom = f.t;
+    else if (f.t - voice.teeFrom >= VOICE.teeMs) { voice.teeSaid = true; voice.anchor = f; voice.still = f; speak(`${h}번 홀, 그린까지 ${distWords(dG)}입니다`); }
+    return;                                                              // 티 안내를 기다리는 동안에는 멈춤 안내를 하지 않는다
+  }
+  voice.teeFrom = null;
+  if (!voice.still || gap > VOICE.gapMs || distM(f, voice.still) > VOICE.stillR) { voice.still = f; return; }
+  if (f.t - voice.still.t >= VOICE.stillMs && dG > VOICE.greenR && distM(voice.still, voice.anchor) >= VOICE.moveR) { voice.anchor = voice.still; speak(`그린까지 ${distWords(dG)}입니다`); }
+}
+/* 켤 때 한국어 음성, 미디어 음량, 배터리 설정을 확인해 알려 준다 */
+function setVoice(on){
+  const v = speaker(); if (!v) return;
+  state.settings.voice = !!on; save(); voiceReset(); syncGeoMode();
+  if (!on) { toast('음성 안내: 끔'); return; }
+  speak('음성 안내를 켰습니다');
+  Promise.resolve(v.status()).then(st => {
+    const w = []; st = st || {};
+    if (st.ready === false) w.push('음성 기능이 아직 준비되지 않았습니다. 잠시 뒤 "음성 시험"을 눌러 보세요.');
+    if (st.korean === false) w.push('한국어 음성이 없습니다. 폰 설정 → 일반 → 글자 읽어주기에서 한국어 음성을 설치하세요.');
+    if (st.volume != null && st.volume < 0.3) w.push('미디어 음량이 낮습니다. 음량 버튼을 눌러 미디어 음량을 올리세요.');
+    if (st.battery === false) w.push('배터리 사용이 "제한 없음"이 아닙니다. 화면이 꺼지면 안내가 끊길 수 있습니다.');
+    if (!w.length) { toast('음성 안내: 켬 · 티에 서거나 걷다가 멈추면 거리를 말합니다'); return; }
+    ask({title: '음성 안내 켬 · 확인할 것', body: w.join('\n'), buttons: [...(st.battery === false ? [{label: '앱 설정 열기(배터리)', value: 'bat'}] : []), {label: '확인', value: null, kind: 'primary'}]})
+      .then(x => { if (x === 'bat') v.openSettings(); });
+  });
+}
+/* 10초 뒤에 말한다. 그 사이 화면을 잠그면 잠긴 상태에서 소리가 나는지 볼 수 있다 */
+function testVoice(){
+  toast('10초 뒤에 말합니다. 화면을 잠그고 기다려 보세요');
+  setTimeout(() => { const h = state.ui.hole, c = holeCenter(h), f = freshFix(); speak(f && c ? `음성 시험입니다. ${h}번 홀, 그린까지 ${distWords(distM(f, c))}입니다` : '음성 시험입니다. 잘 들리면 준비가 끝났습니다'); }, 10000);
+}
+/* 연습 코스: 집 근처에서 가짜 티와 그린을 찍어 시험하는 용도. 실제 코스 좌표는 courseAlt에 그대로 보관한다 */
+function setPractice(on){
+  const st = state.settings; if (!!st.practice === !!on) return;
+  const other = st.courseAlt || (on ? emptyCourse() : defaultState().settings.course);
+  st.courseAlt = st.course; st.course = other; st.practice = !!on;
+  state.ui.hole = 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); voiceReset(); lastNoticeAt = 0; renderPlay();
+  toast(on ? '연습 코스로 바꿨습니다. 실제 코스 좌표는 그대로 보관됩니다' : '실제 코스로 돌아왔습니다');
 }
 
 const FIELD_LABEL = {center: '그린 중앙', front: '그린 앞', back: '그린 뒤', tee: '티'};
@@ -545,7 +611,7 @@ function updateNotice(){
 }
 function renderPlay(){
   const h = state.ui.hole; const H = hole(h);
-  $('#holeBtn').textContent = `${h}번홀${H.par ? ` · 파${H.par}` : ''}`;
+  $('#holeBtn').textContent = `${state.settings.practice ? '연습 ' : ''}${h}번홀${H.par ? ` · 파${H.par}` : ''}`;
   $('#unitBtn').textContent = unitLabel();
   renderGps();
 }
@@ -600,6 +666,9 @@ function openMenu(){
     ...(nativeApp() && nativeApp().lockScreen ? [
       {label: `잠금화면 거리 알림: ${state.settings.lockNotice ? '켬' : '끔'}`, value: 'notice'},
       {label: `잠금 해제 없이 앱 표시: ${state.settings.lockShow ? '켬' : '끔'}`, value: 'lockshow'}] : []),
+    ...(speaker() ? [
+      {label: `음성 안내: ${state.settings.voice ? '켬' : '끔'}`, value: 'voice'},
+      {label: '음성 시험(10초 뒤 말하기)', value: 'voicetest'}] : []),
     {label: `화면 켜두기: ${state.settings.keepAwake ? '켬' : '끔'}`, value: 'wake'},
     {label: '그린·티 좌표를 현재 위치로 기록', value: 'green'},
     {label: '측정 기록', value: 'rounds'},
@@ -608,6 +677,8 @@ function openMenu(){
     switch (v) {
       case 'auto': state.settings.autoHole = !state.settings.autoHole; save(); autoReset(); syncGeoMode(); toast(state.settings.autoHole ? '자동 홀 넘김: 켬' : '자동 홀 넘김: 끔 · ◀ ▶로 넘기세요'); break;
       case 'green': recordGreenPoint(); break;
+      case 'voice': setVoice(!state.settings.voice); break;
+      case 'voicetest': testVoice(); break;
       case 'notice': setLockNotice(!state.settings.lockNotice); break;
       case 'lockshow': state.settings.lockShow = !state.settings.lockShow; save(); applyLockShow(); toast(state.settings.lockShow ? '전원 버튼만 누르면 잠금 해제 없이 앱이 보입니다' : '잠금화면이 먼저 뜹니다'); break;
       case 'wake': state.settings.keepAwake = !state.settings.keepAwake; save(); if (state.settings.keepAwake) requestWake(); else releaseWake(); toast(`화면 켜두기 ${state.settings.keepAwake ? '켬' : '끔'}`); break;
@@ -646,6 +717,10 @@ function coordInputText(c){ return c ? `${c.lat.toFixed(6)}, ${c.lon.toFixed(6)}
 function renderSettings(){
   const s = state.settings; const body = $('#settingsBody'); body.innerHTML = '';
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+
+  // 연습 코스
+  const pr = el('div', 'section', `<h2>연습 코스</h2><div class="hint">집 근처에서 자동 홀 넘김과 음성 안내를 시험할 때 씁니다. 켜면 18홀이 빈 연습 코스로 바뀌고, 서 있는 자리를 티와 그린으로 찍어 쓸 수 있습니다. 실제 코스 좌표는 그대로 보관되고 끄면 돌아옵니다.</div><div class="rowbtns"><button id="practiceBtn">${s.practice ? '연습 코스 끄기(실제 코스로)' : '연습 코스 켜기'}</button></div>`);
+  body.appendChild(pr); pr.querySelector('#practiceBtn').onclick = () => { setPractice(!state.settings.practice); renderSettings(); };
 
   // 코스 좌표
   const sec = el('div', 'section', `<h2>코스 좌표</h2><div class="hint">📍 버튼은 그 지점에 서 있을 때 현재 GPS 위치를 그 칸에 넣습니다. 좌표를 직접 넣으려면 구글 지도에서 우클릭해 복사한 값을 붙여넣고 다른 칸을 누르세요. 십진수(-17.68xx, 49.50xx)와 도분초(17°40'52"S 49°30'12"E) 모두 됩니다. 앞·뒤는 선택이고, 비워도 됩니다.</div><div class="gps" id="gpsSet"><span class="dot"></span><span id="gpsSetText">GPS 대기 중…</span></div><div id="holes"></div>`);
@@ -776,5 +851,5 @@ function boot(){
   setInterval(() => { renderGps(); syncGeoMode(); }, 500);
   if (!nativeApp() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
-window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, segDist, get auto(){ return auto; }};
+window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, VOICE, segDist, setPractice, setVoice, get auto(){ return auto; }};
 boot();

@@ -352,6 +352,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.evaluate(() => { const s = window.__azura.state; s.settings.course.holes[4].tee = null; window.__azura.save(); }); await setup(600000); await shift(70000); await fix(B5); await shift(1000); await fix(jit(B5, 1));
   ok((await holeNo()) === 4, '다음 홀 티 좌표가 없으면 따라잡기는 하지 않음');
 
+  // 14) 연습 코스: 켜면 빈 18홀, 실제 코스는 보관. 새로고침해도 기본값이 연습 코스에 채워지지 않고, 끄면 실제 코스가 돌아옴
+  await page.evaluate(() => window.__azura.setPractice(true)); await sleep(200);
+  const pr1 = await page.evaluate(() => { const st = window.__azura.state.settings; return {p: st.practice, tee: st.course.holes[0].tee, c: st.course.holes[0].center, real: st.courseAlt.holes[3].center.lat, hole: window.__azura.state.ui.hole}; });
+  ok(pr1.p === true && pr1.tee === null && pr1.c === null && near(pr1.real, -17.7113541, 1e-9) && pr1.hole === 1 && (await text('#holeBtn')).startsWith('연습 1번홀') && /좌표가 없습니다/.test(await text('#distblock')), `연습 코스 켬: 빈 홀, 실제 코스 보관, 화면에 "연습" 표시 (${await text('#holeBtn')})`);
+  await page.evaluate(() => { const h = window.__azura.state.settings.course.holes[0]; h.tee = {lat: -17.7085, lon: 49.5105, src: 'gps', t: 'x'}; window.__azura.save(); });
+  await page.reload(); await sleep(600);
+  const pr2 = await page.evaluate(() => { const st = window.__azura.state.settings; return {p: st.practice, tee: st.course.holes[0].tee, c: st.course.holes[0].center, t2: st.course.holes[1].tee}; });
+  ok(pr2.p === true && pr2.tee && pr2.tee.src === 'gps' && pr2.c === null && pr2.t2 === null, '새로고침 뒤에도 연습 코스 그대로(기본값이 채워지지 않음)');
+  await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '설정', exact: true}).click(); await sleep(300);
+  await page.getByRole('button', {name: '연습 코스 끄기(실제 코스로)', exact: true}).click(); await sleep(300);
+  const pr3 = await page.evaluate(() => { const st = window.__azura.state.settings; return {p: st.practice, c4: st.course.holes[3].center.lat, alt: st.courseAlt.holes[0].tee}; });
+  ok(pr3.p === false && near(pr3.c4, -17.7113541, 1e-9) && pr3.alt && pr3.alt.src === 'gps' && (await page.locator('#practiceBtn').innerText()) === '연습 코스 켜기', '설정에서 끄면 실제 코스가 돌아오고, 찍어 둔 연습 좌표는 다음을 위해 남음');
+  ok((await page.locator('#menuBtn').count()) === 1 && !(await page.evaluate(() => !!window.AzuraNative)), '브라우저(웹앱)에는 음성 안내가 없음');
+
   ok(errors.length === 0, `페이지 오류 없음 ${errors.length ? JSON.stringify(errors) : ''}`);
   await browser.close(); server.close();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');

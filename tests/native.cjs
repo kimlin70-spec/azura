@@ -53,7 +53,8 @@ function fakeBridge(cfg) {
       H('App', {addListener: 'callback', removeListener: 'promise', minimizeApp: 'promise', exitApp: 'promise'}),
       H('KeepAwake', {keepAwake: 'promise', allowSleep: 'promise'}),
       H('LocalNotifications', {checkPermissions: 'promise', requestPermissions: 'promise', createChannel: 'promise', schedule: 'promise', cancel: 'promise'}),
-      H('AzuraLock', {setShowWhenLocked: 'promise'})],
+      H('AzuraLock', {setShowWhenLocked: 'promise'}),
+      H('AzuraVoice', {speak: 'promise', status: 'promise', openAppSettings: 'promise'})],
     nativePromise(plugin, method, options) {
       window.__calls.push({plugin, method, options: options == null ? null : options});
       const key = plugin + '.' + method;
@@ -80,6 +81,7 @@ function fakeBridge(cfg) {
       }
       if (key === 'LocalNotifications.checkPermissions') return Promise.resolve({display: 'prompt'});   // 아직 안 물어봄 → requestPermissions까지 가게
       if (key === 'LocalNotifications.requestPermissions') return Promise.resolve({display: 'granted'});
+      if (key === 'AzuraVoice.status') return Promise.resolve(window.__voiceStatus || {ready: true, korean: true, volume: 0.8, battery: true});
       return Promise.resolve({});
     },
     nativeCallback(plugin, method, options, cb) {
@@ -374,6 +376,57 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       await pushLoc((await watcherIds())[0], onC); await sleep(400);
       const end = await callsOf('BackgroundGeolocation', 'addWatcher');
       ok(end.length === after2.length + 1 && !('backgroundMessage' in end[end.length - 1].options) && (await watcherIds()).length === 1, '자동 홀 넘김을 끄면 fg 워처로 돌아감');
+    }
+
+    // 12d) 음성 안내: 메뉴에서 켜면 점검 뒤 한마디, 티 20 m 안에 5초 머물면 한 번, 50 m 넘게 걷다가 10초 멈추면 한 번
+    {
+      const said = async () => (await callsOf('AzuraVoice', 'speak')).map(c => c.options.text);
+      const T4 = {lat: -17.708084, lon: 49.510368}, G4 = {lat: -17.7113541, lon: 49.5111665};
+      const along = k => ({lat: T4.lat + (G4.lat - T4.lat) * k, lon: T4.lon + (G4.lon - T4.lon) * k});
+      await page.evaluate(() => { const D = Date.now.bind(Date); let off = 0; window.__now0 = Date.now; Date.now = () => D() + off; window.__shift = ms => { off += ms; };
+        const s = window.__azura.state; s.ui.hole = 4; s.ui.mark = null; s.ui.holeSince = Date.now(); window.__azura.save(); window.__azura.renderPlay(); });
+      const step = async (p, sec, acc) => { await page.evaluate(ms => window.__shift(ms), sec * 1000); await pushLoc((await watcherIds())[0], p, acc); };
+      await step(T4, 1); await step(T4, 3); await step(T4, 3);
+      ok((await said()).length === 0, '음성 안내가 꺼져 있으면 티에 서 있어도 말하지 않음');
+      await page.locator('#menuBtn').click(); await sleep(150);
+      ok(/음성 안내: 끔/.test(await text('#modal')) && /음성 시험/.test(await text('#modal')), '안드로이드 메뉴에 음성 안내·음성 시험 항목');
+      await page.getByRole('button', {name: '음성 안내: 끔', exact: true}).click(); await sleep(300);
+      ok((await said()).join('|') === '음성 안내를 켰습니다' && (await count('AzuraVoice', 'status')) === 1 && /음성 안내: 켬/.test(await text('#toast')), `켜면 상태 확인 뒤 한마디 (${(await said()).join('|')})`);
+      await step(T4, 1); await step(T4, 3);
+      ok((await said()).length === 1, '티에 선 지 5초가 안 됐으면 아직 말하지 않음');
+      await step(T4, 3);
+      const d4 = Math.round(await hav(T4, G4));
+      ok((await said())[1] === `4번 홀, 그린까지 ${d4}미터입니다`, `티 20 m 안에 5초 → "${(await said())[1]}"`);
+      await step(T4, 3); await step(T4, 3); await step(T4, 3); await step(T4, 3);
+      ok((await said()).length === 2, '티에 계속 서 있어도 홀마다 한 번만');
+      for (const k of [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5]) await step(along(k), 12);
+      ok((await said()).length === 2, '걷는 동안(12초마다 19 m)에는 말하지 않음');
+      const A = along(0.55); await step(A, 12); await step(A, 4, 30); await step(A, 4, 30); await step(A, 4, 30);
+      ok((await said()).length === 2, '정확도 30 m 위치로는 멈춤을 세지 않음');
+      await step(A, 4); await step(A, 4); await step(A, 4);
+      ok((await said()).length === 2, '위치가 5초 넘게 끊긴 뒤에는 처음부터 다시 셈(8초째)');
+      await step(A, 4);
+      const dA = Math.round(await hav(A, G4));
+      ok((await said())[2] === `그린까지 ${dA}미터입니다`, `50 m 넘게 걷고 10초 멈춤 → "${(await said())[2]}"`);
+      await step(A, 4); await step(A, 4); await step(A, 4); await step(A, 4);
+      ok((await said()).length === 3, '같은 자리에서는 다시 말하지 않음');
+      const N = along(0.95); for (let i = 0; i < 5; i++) await step(N, 4);
+      ok((await said()).length === 3, '그린 30 m 안에서는 멈춰도 말하지 않음');
+      await page.evaluate(() => { window.__azura.state.settings.units = 'yd'; window.__azura.state.ui.hole = 5; window.__azura.save(); window.__azura.renderPlay(); });
+      const T5 = {lat: -17.711287, lon: 49.511465}; for (let i = 0; i < 4; i++) await step(T5, 3);
+      ok(/^5번 홀, 그린까지 \d+야드입니다$/.test((await said())[3] || ''), `홀이 바뀌면 그 홀 티에서 다시 안내, 야드 단위 (${(await said())[3]})`);
+      await page.evaluate(() => { window.__azura.state.settings.units = 'm'; window.__voiceStatus = {ready: true, korean: false, volume: 0.1, battery: false}; window.__azura.setVoice(false); });
+      await sleep(300); const before = await callsOf('BackgroundGeolocation', 'addWatcher');
+      await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '음성 안내: 끔', exact: true}).click(); await sleep(300);
+      const warn = await text('#modal');
+      ok(/한국어 음성이 없습니다/.test(warn) && /미디어 음량이 낮습니다/.test(warn) && /제한 없음/.test(warn), '켤 때 한국어 음성·미디어 음량·배터리 설정을 확인해 알림');
+      await page.getByRole('button', {name: '앱 설정 열기(배터리)', exact: true}).click(); await sleep(150);
+      ok((await count('AzuraVoice', 'openAppSettings')) === 1, '경고 창에서 앱 설정 열기');
+      // 음성 안내가 켜져 있고 코스 안이면 화면이 꺼져도 GPS 유지(자동 홀 넘김이 꺼져 있어도)
+      const after = await callsOf('BackgroundGeolocation', 'addWatcher');
+      ok(!('backgroundMessage' in before[before.length - 1].options) && after.length === before.length + 1 && !!after[after.length - 1].options.backgroundMessage, '음성 안내를 끄면 fg 워처, 코스 안에서 켜면 bg 워처(자동 홀 넘김이 꺼져 있어도)');
+      await page.evaluate(() => { window.__azura.setVoice(false); Date.now = window.__now0; window.__voiceStatus = null; const s = window.__azura.state; s.ui.hole = 1; window.__azura.save(); window.__azura.renderPlay(); });
+      await sleep(300);
     }
 
     // 13) 오류 없음, safe-area 스타일은 안드로이드(inset 0)에서 아무 영향 없음

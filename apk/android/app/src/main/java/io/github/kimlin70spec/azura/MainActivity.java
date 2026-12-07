@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(AzuraLockPlugin.class);   // 자체 플러그인은 super.onCreate 전에 등록
+        registerPlugin(AzuraVoicePlugin.class);
         super.onCreate(savedInstanceState);
         applySystemBarInsets();
     }

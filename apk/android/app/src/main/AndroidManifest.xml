@@ -36,6 +36,13 @@
         </provider>
     </application>
 
+    <!-- 음성 안내: 폰에 깔린 음성 엔진(TextToSpeech)을 찾을 수 있게 한다 (Android 11+) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

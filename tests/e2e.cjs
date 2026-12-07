@@ -71,7 +71,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await setPos(P2);
   ok((await num('#markline b')) === Math.round(d1), `걸어가면 기준점에서 ${Math.round(d1)} m 실시간 표시`);
   await page.locator('#saveBtn').click(); await sleep(250);
-  ok((await text('#modal')).includes(`${Math.round(d1)} m 저장`) && (await page.locator('#modal .clubpick button').count()) === 13 && /클럽 없이 저장/.test(await text('#modal')), '저장 창: 거리, 클럽 13개, 클럽 없이 저장');
+  ok((await text('#modal')).includes(`${Math.round(d1)} m 저장`) && (await page.locator('#modal .clubpick button').count()) === 11 && /클럽 없이 저장/.test(await text('#modal')), '저장 창: 거리, 클럽 11개, 클럽 없이 저장');
   await page.getByRole('button', {name: '드라이버', exact: true}).click(); await sleep(300);
   let ev = await page.evaluate(() => { const r = window.__azura.state.rounds; return {n: r.length, evs: r[0] ? r[0].events : []}; });
   const e0 = ev.evs[0];
@@ -202,7 +202,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   p = await P('abc', box); ok(!!p.error, '파서: 쓸모없는 입력은 오류');
   p = await P('17 70 10 S 49 30 10 E', box); ok(!!p.error, '파서: 분이 60 이상이면 오류');
 
-  // 7) 설정 화면 입력과 오타 검사
+  // 7) 설정 화면 입력과 오타 검사 (3번홀 앞·뒤는 빈 칸에서 시작)
+  await page.evaluate(() => { const h = window.__azura.state.settings.course.holes[2]; h.front = null; h.back = null; window.__azura.save(); });
   await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '설정', exact: true}).click(); await sleep(300);
   const rowsEl = page.locator('#holes .holerow');
   await rowsEl.nth(2).locator('[data-f="center"]').fill('17°40\'48.0"S 49°30\'00.0"E'); await rowsEl.nth(2).locator('[data-f="par"]').focus(); await sleep(150);
@@ -229,6 +230,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // 7c) 플레이 메뉴에서 앞·중앙·뒤 선택 기록
   await page.locator('#s-settings [data-nav="play"]').click(); await sleep(200);
   await setPos(PF, 3);
+  await page.evaluate(() => { const st = window.__azura.state; const h = st.settings.course.holes[st.ui.hole - 1]; h.back = null; h.tee = null; window.__azura.save(); });
   await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '그린·티 좌표를 현재 위치로 기록', exact: true}).click(); await sleep(200);
   ok(/GPS 정확도 ±3 m/.test(await text('#modal')) && /뒤 · 아직 없음/.test(await text('#modal')) && /티 · 아직 없음/.test(await text('#modal')), '메뉴 기록창: 정확도와 현재 값 표시, 티 항목');
   await page.getByRole('button', {name: /^뒤 · /}).click(); await sleep(250);
@@ -253,7 +255,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.getByRole('button', {name: '취소', exact: true}).click(); await sleep(150);
   await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '설정', exact: true}).click(); await sleep(300);
   await page.getByRole('button', {name: '기본 목록으로', exact: true}).click(); await page.getByRole('button', {name: '되돌리기', exact: true}).click(); await sleep(200);
-  ok((await page.evaluate(() => window.__azura.state.settings.clubs.length)) === 13, '클럽: 기본 13개로 복원');
+  ok((await page.evaluate(() => window.__azura.state.settings.clubs.length)) === 11, '클럽: 기본 11개로 복원');
   await page.locator('#s-settings [data-nav="play"]').click(); await sleep(200);
 
   // 7e) 웹앱: 잠금화면 메뉴 항목 없음(안드로이드 앱 전용), 위쪽 줄 홀 이름은 한 줄
@@ -275,8 +277,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '측정 기록', exact: true}).click(); await sleep(300);
   ok((await page.locator('#roundsBody .card').count()) === 2, '측정 기록 화면: 기록이 0개인 날은 보이지 않음');
   await page.locator('#s-rounds [data-nav]').first().click(); await sleep(200);
-  const oldTee = await page.evaluate(([bk]) => { delete bk.settings.course.holes[3].tee; delete bk.settings.course.holes[5].tee; delete bk.settings.autoHole; window.__azura.importData(bk, 'all'); const st = window.__azura.state.settings; return {t4: st.course.holes[3].tee, t6: st.course.holes[5].tee, auto: st.autoHole}; }, [bk]);
-  ok(oldTee.t4 && oldTee.t4.src === 'default' && oldTee.t6 === null && oldTee.auto === true, '예전 백업(티 칸 없음) 가져오기: 바로 기본 티와 기본 설정이 채워짐');
+  const oldTee = await page.evaluate(([bk]) => { delete bk.settings.course.holes[3].tee; bk.settings.course.holes[5].tee = null; bk.settings.course.holes[7].tee = null; bk.settings.course.holes[13].tee = {lat: -17.7, lon: 49.5, src: 'gps', t: 'x'}; bk.settings.course.holes[1].center = {lat: 1, lon: 2, src: 'default', t: 'old'}; delete bk.settings.autoHole; window.__azura.importData(bk, 'all'); const st = window.__azura.state.settings; return {t4: st.course.holes[3].tee, t6: st.course.holes[5].tee, t8: st.course.holes[7].tee, t1: st.course.holes[13].tee, c2: st.course.holes[1].center, auto: st.autoHole}; }, [bk]);
+  ok(oldTee.t4 && oldTee.t4.src === 'default' && oldTee.t6 && oldTee.t6.src === 'default' && oldTee.t8 && oldTee.t8.src === 'default' && oldTee.auto === true, '예전 백업(티 칸이 없거나 비어 있음) 가져오기: 기본 티가 채워짐');
+  ok(oldTee.t1.src === 'gps' && oldTee.t1.lat === -17.7 && near(oldTee.c2.lat, -17.7092056, 1e-9), '직접 기록한 좌표는 그대로, 예전 기본값은 새 기본값으로 바뀜');
 
   // 9) 새로고침 뒤 홀·기준점 유지
   await page.reload(); await sleep(500);
@@ -300,6 +303,54 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok((await text('#holeBtn')).startsWith('2번홀'), '새로 뜬 직후 다음 티여도 이 홀이 된 지 3분 안이면 그대로');
   await bootAt(240000);
   ok((await text('#holeBtn')).startsWith('3번홀'), `새로 뜬 직후 다음 티에 서 있음 → 3번홀 (${await text('#holeBtn')})`);
+
+  // 12) 주머니에서 꺼낼 때 엉뚱한 숫자가 뜨지 않음: 부정확한 위치(기지국)나 밀려 있던 옛 위치로는 숫자를 바꾸지 않는다
+  await page.evaluate(() => { localStorage.clear(); }); await ctx.setGeolocation({latitude: -17.7085, longitude: 49.5105, accuracy: 4}); await page.reload(); await sleep(600);
+  await page.evaluate(() => { const D = Date.now.bind(Date); let off = 0; Date.now = () => D() + off; window.__shift = ms => { off += ms; };
+    let vis = 'visible'; Object.defineProperty(document, 'visibilityState', {get: () => vis}); window.__vis = v => { vis = v; document.dispatchEvent(new Event('visibilitychange')); };
+    const s = window.__azura.state; s.ui.hole = 4; s.ui.holeSince = Date.now(); window.__azura.save(); window.__azura.renderPlay(); });
+  const fix = (p, acc = 4, ago = 0) => page.evaluate(([p, acc, ago]) => window.__azura.onFix({coords: {latitude: p.lat, longitude: p.lon, accuracy: acc}, timestamp: Date.now() - ago}), [p, acc, ago]);
+  const shift = ms => page.evaluate(ms => { window.__shift(ms); window.__azura.renderPlay(); }, ms);
+  const numTxt = () => page.evaluate(() => document.querySelector('#distblock .num').textContent.replace(/[^\d—]/g, ''));
+  const grey = () => page.evaluate(() => document.getElementById('distblock').classList.contains('stale'));
+  const T4 = {lat: -17.708084, lon: 49.510368}, G4 = {lat: -17.7113541, lon: 49.5111665}, T5 = {lat: -17.711287, lon: 49.511465}, G5 = {lat: -17.7081135, lon: 49.5114299};
+  const along = (a, b, k) => ({lat: a.lat + (b.lat - a.lat) * k, lon: a.lon + (b.lon - a.lon) * k});
+  const A4 = along(T4, G4, 0.55), FAR = {lat: -17.70, lon: 49.52};
+  await fix(A4); const nA = Math.round(await hav(A4, G4));
+  ok((await numTxt()) === String(nA) && !(await grey()) && (await numTxt()) !== '—', `정확한 새 위치: ${nA} m 검은 글자`);
+  await fix(FAR, 1500);
+  ok((await numTxt()) === String(nA) && /±4 m/.test(await text('#gpsText')), '기지국 위치(±1500 m, 1.6 km 밖)가 들어와도 숫자는 그대로');
+  await fix(T4, 4, 90000);
+  ok((await numTxt()) === String(nA), '밀려 있던 90초 전 위치가 들어와도 숫자는 그대로');
+  await page.evaluate(() => window.__vis('hidden')); await shift(300000); await page.evaluate(() => window.__vis('visible'));
+  ok((await numTxt()) === '—' && /갱신 대기/.test(await text('#gpsText')), `5분 꺼졌다 켜짐: 옛 숫자 대신 — (${await text('#gpsText')})`);
+  await fix(FAR, 1500);
+  ok((await numTxt()) === '—' && /정확도 낮음/.test(await text('#gpsText')), `켜진 직후 기지국 위치: 숫자 없이 "정확도 낮음" (${await text('#gpsText')})`);
+  await page.locator('#measureBtn').click(); await sleep(150);
+  ok(/정확도 ±1500 m/.test(await text('#toast')) && !(await page.evaluate(() => window.__azura.state.ui.mark)), '부정확한 위치로는 측정을 시작하지 않고 이유를 알림');
+  await fix(A4);
+  ok((await numTxt()) === String(nA) && !(await grey()), '정확한 위치가 오면 바로 숫자 표시');
+  await fix(FAR, 1500); await shift(7000);
+  ok((await numTxt()) !== String(nA) && (await numTxt()) !== '—' && (await grey()), `정확한 위치가 6초 넘게 안 오면 있는 위치라도 회색으로 표시 (${await numTxt()})`);
+  await fix(A4);
+  ok((await numTxt()) === String(nA) && !(await grey()), '다시 정확한 위치 → 검은 숫자');
+
+  // 13) 자동 홀 넘김 ④ 따라잡기: 티에서 폰을 안 꺼내고 다음 홀 세컨샷 자리에서 꺼냄 (기본 좌표의 4번·5번홀)
+  const holeNo = async () => parseInt(await text('#holeBtn'), 10);
+  const B5 = along(T5, G5, 0.55);
+  const setup = ago => page.evaluate(ago => { const s = window.__azura.state; s.settings.autoHole = true; s.ui.hole = 4; s.ui.mark = null; s.ui.holeSince = Date.now() - ago; window.__azura.save(); window.__azura.renderPlay(); }, ago);
+  await setup(600000); await fix(A4); await shift(360000); await fix(B5); await shift(1000); await fix(jit(B5, 1));
+  ok((await holeNo()) === 5, `4번홀 세컨샷 뒤 6분 끊겼다가 5번홀 페어웨이에서 꺼냄 → 5번홀 (${await holeNo()})`);
+  await shift(1000); await fix(jit(B5, 2)); await shift(1000); await fix(jit(B5, 3));
+  ok((await holeNo()) === 5, '한 번에 한 홀만 넘김');
+  await setup(240000); await shift(360000 * 0 + 70000); await fix(B5); await shift(1000); await fix(jit(B5, 1));
+  ok((await holeNo()) === 4, '이 홀이 된 지 8분 안이고 그린 쪽으로 간 적도 없으면 옆 홀 페어웨이여도 그대로(공이 넘어간 경우)');
+  await setup(600000); await shift(70000); await fix(A4); await shift(1000); await fix(jit(A4, 1));
+  ok((await holeNo()) === 4, '지금 홀 페어웨이에서 꺼내면 그대로');
+  await setup(240000); await shift(70000); await fix(along(T4, G4, 0.9)); await shift(70000); await fix(B5); await shift(1000); await fix(jit(B5, 1));
+  ok((await holeNo()) === 5, '그린 가까이 갔다가 다시 멀어져 다음 홀 선 위에 있으면 8분 전이어도 넘김');
+  await page.evaluate(() => { const s = window.__azura.state; s.settings.course.holes[4].tee = null; window.__azura.save(); }); await setup(600000); await shift(70000); await fix(B5); await shift(1000); await fix(jit(B5, 1));
+  ok((await holeNo()) === 4, '다음 홀 티 좌표가 없으면 따라잡기는 하지 않음');
 
   ok(errors.length === 0, `페이지 오류 없음 ${errors.length ? JSON.stringify(errors) : ''}`);
   await browser.close(); server.close();

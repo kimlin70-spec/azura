@@ -1,40 +1,44 @@
 'use strict';
 /* Azura Golf GPS — 개인용 거리·샷 기록 앱. 외부 라이브러리 없음. */
 const STORE_KEY = 'azura.gps.v1';
-const CLUBS_DEFAULT = ['드라이버','5번 우드','4번 유틸','5번 유틸(D)','5번 아이언','7번 아이언','8번 아이언','9번 아이언','43도','45도(D)','49도','56도','퍼터'];
+const CLUBS_DEFAULT = ['드라이버','5번 우드','4번 유틸','5번 아이언','7번 아이언','8번 아이언','9번 아이언','P','A','S','퍼터'];
 const YD = 1.0936133;
 /* 안드로이드 APK 안에서 돌 때만 apk/native.js가 window.AzuraNative를 만든다.
    브라우저에서는 undefined라서 아래 분기들은 전부 기존 동작 그대로다. */
 const nativeApp = () => window.AzuraNative || null;
-/* Azura Golf Resort 18홀 기본값: 파, 그린 중앙 (구글어스에서 찍은 초기값, 현장에서 교체 가능) */
+/* Azura Golf Resort 18홀 기본값. 2026-12-07 백업(현장에서 GPS로 기록한 값) 기준.
+   한 줄: 파, 그린 중앙, 그린 앞, 그린 뒤, 티. 없는 값은 null.
+   그린 중앙 1·7·8·12·14번은 구글어스 초기값이다. 티 1·6·14·17번은 현장 GPS, 2·3·4·5·7·9·10·12·15번은 11-28 라운드 첫 샷 위치(GPS),
+   8·11·13·16·18번은 구글 지도에서 찍은 값이다 */
 const COURSE_DEFAULT = [
-  [4, -17.711233825767014, 49.5068720819999],
-  [4, -17.70912016828703, 49.50810391998594],
-  [4, -17.70773401249634, 49.510221240716554],
-  [4, -17.711361751606162, 49.51091543365597],
-  [4, -17.70811006824225, 49.51140344820835],
-  [4, -17.71112395250591, 49.512826777157265],
-  [5, -17.712600771311173, 49.50751864595869],
-  [3, -17.71167726533459, 49.50697574944839],
-  [3, -17.710934597829436, 49.508512550515846],
-  [4, -17.71123737546804, 49.506875823313926],
-  [3, -17.70955415901503, 49.508549532439844],
-  [5, -17.707505620227366, 49.51192819143154],
-  [5, -17.710957713246607, 49.513094395692626],
-  [3, -17.71066296698997, 49.5120429846026],
-  [4, -17.70829842756109, 49.51092984813168],
-  [4, -17.711337752375087, 49.511166962582664],
-  [5, -17.71241374411415, 49.50790680570845],
-  [4, -17.71001700389397, 49.509483213080834]
+  [4, [-17.711233825767014, 49.5068720819999], null, null, [-17.709783, 49.5092034]],
+  [4, [-17.7092056, 49.5081614], null, [-17.7091054, 49.5080947], [-17.710804, 49.506626]],
+  [4, [-17.7077245, 49.5102821], [-17.7077242, 49.5101954], [-17.7077314, 49.5103181], [-17.708418, 49.508274]],
+  [4, [-17.7113541, 49.5111665], [-17.7113098, 49.5111682], [-17.7114435, 49.511191], [-17.708084, 49.510368]],
+  [4, [-17.7081135, 49.5114299], [-17.7081638, 49.5114639], [-17.7081107, 49.5113603], [-17.711287, 49.511465]],
+  [4, [-17.7110922, 49.5128989], [-17.7110206, 49.51291], [-17.7111506, 49.5128895], [-17.7078767, 49.511955]],
+  [5, [-17.712600771311173, 49.50751864595869], null, null, [-17.71218, 49.51116]],
+  [3, [-17.71167726533459, 49.50697574944839], null, [-17.7116156, 49.5069492], [-17.712436535529626, 49.50726790781267]],
+  [3, [-17.7109557, 49.5085664], null, [-17.7109416, 49.5086313], [-17.711531, 49.507438]],
+  [4, [-17.7112845, 49.5068859], null, [-17.7113147, 49.5068239], [-17.710182, 49.509752]],
+  [3, [-17.7095336, 49.508597], [-17.7096022, 49.5085267], [-17.7094743, 49.5086426], [-17.710142239994738, 49.507413455932806]],
+  [5, [-17.707505620227366, 49.51192819143154], null, null, [-17.708437, 49.508344]],
+  [5, [-17.7109729, 49.5130778], [-17.7109922, 49.5130697], [-17.7110269, 49.5130929], [-17.70745858075515, 49.5122025034539]],
+  [3, [-17.71066296698997, 49.5120429846026], null, null, [-17.7120394, 49.5117129]],
+  [4, [-17.7082807, 49.5109514], null, null, [-17.711051, 49.511465]],
+  [4, [-17.7113677, 49.5109998], [-17.7113116, 49.5109463], [-17.7113918, 49.5110056], [-17.70829884612317, 49.51043234645481]],
+  [5, [-17.7124571, 49.5079428], null, null, [-17.7119246, 49.5119686]],
+  [4, [-17.7099996, 49.5094803], [-17.7100802, 49.5094376], [-17.7099282, 49.5095375], [-17.712236950091302, 49.50752423682647]]
 ];
-/* 티 위치 기본값: 2026-11-28 라운드의 홀별 첫 샷 위치. 자동 홀 넘김(다음 홀 티에 도착)에 쓴다. 없는 홀은 null */
-const TEE_DEFAULT = {
-  1: [-17.709832, 49.509164], 2: [-17.710804, 49.506626], 3: [-17.708418, 49.508274], 4: [-17.708084, 49.510368],
-  5: [-17.711287, 49.511465], 7: [-17.712180, 49.511160], 9: [-17.711531, 49.507438], 10: [-17.710182, 49.509752],
-  12: [-17.708437, 49.508344], 15: [-17.711051, 49.511465]
-};
-function defaultTee(i){ const t = TEE_DEFAULT[i + 1]; return t ? {lat: t[0], lon: t[1], src: 'default', t: '2026-11-28'} : null; }
-function defaultHole(i){ const d = COURSE_DEFAULT[i]; return {no: i + 1, par: d[0], center: {lat: d[1], lon: d[2], src: 'default', t: '2026-11-04'}, front: null, back: null, tee: defaultTee(i)}; }
+const DEFAULT_T = '2026-12-07';
+function defaultPoint(i, k){ const a = COURSE_DEFAULT[i][k]; return a ? {lat: a[0], lon: a[1], src: 'default', t: DEFAULT_T} : null; }
+function defaultTee(i){ return defaultPoint(i, 4); }
+function defaultHole(i){ return {no: i + 1, par: COURSE_DEFAULT[i][0], center: defaultPoint(i, 1), front: defaultPoint(i, 2), back: defaultPoint(i, 3), tee: defaultTee(i)}; }
+/* 저장된 좌표 중 직접 기록하지 않은 것(비어 있거나 예전 기본값)은 지금 기본값으로 맞춘다. 직접 기록한 값(GPS·수동)은 건드리지 않는다 */
+const POINT_KEYS = ['center', 'front', 'back', 'tee'];
+function fillDefaults(h, i){
+  POINT_KEYS.forEach((k, n) => { const d = defaultPoint(i, n + 1); if (d && (!h[k] || h[k].src === 'default')) h[k] = d; });
+}
 const $ = s => document.querySelector(s);
 
 /* ---------- 상태 ---------- */
@@ -62,7 +66,7 @@ function normalize(s){
   s.settings = Object.assign(d.settings, s.settings || {});
   if (!s.settings.course || !Array.isArray(s.settings.course.holes) || s.settings.course.holes.length !== 18) s.settings.course = d.settings.course;
   if (!Array.isArray(s.settings.clubs) || !s.settings.clubs.length) s.settings.clubs = CLUBS_DEFAULT.slice();
-  s.settings.course.holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = defaultTee(i); });
+  s.settings.course.holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = null; fillDefaults(h, i); });
   s.rounds = Array.isArray(s.rounds) ? s.rounds : [];
   s.ui = Object.assign(d.ui, s.ui || {});
   return s;
@@ -81,6 +85,13 @@ function distM(a, b){
   const dLat = (b.lat - a.lat) * toR, dLon = (b.lon - a.lon) * toR;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * toR) * Math.cos(b.lat * toR) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
+}
+/* 점 p에서 선분 a–b까지의 거리(m). 코스 크기에서는 평면으로 봐도 오차가 없다 */
+function segDist(p, a, b){
+  const k = 6371008.8 * Math.PI / 180, kx = k * Math.cos(a.lat * Math.PI / 180);
+  const px = (p.lon - a.lon) * kx, py = (p.lat - a.lat) * k, bx = (b.lon - a.lon) * kx, by = (b.lat - a.lat) * k;
+  const L = bx * bx + by * by; const t = L ? Math.max(0, Math.min(1, (px * bx + py * by) / L)) : 0;
+  return Math.hypot(px - t * bx, py - t * by);
 }
 function unitLabel(){ return state.settings.units === 'yd' ? 'yd' : 'm'; }
 function fmtNum(m){ return state.settings.units === 'yd' ? Math.round(m * YD) : Math.round(m); }
@@ -105,13 +116,23 @@ function stopGeo(){
   if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
   if (testTimer) { clearInterval(testTimer); testTimer = null; }
 }
+/* 화면에 쓰는 위치는 "믿을 만한" 것만: 6초 안에 잡힌 것이고 정확도 50 m 이하.
+   주머니에서 꺼낸 직후에는 기지국 위치(오차 수백 m 이상)나 밀려 있던 옛 위치가 먼저 들어와 엉뚱한 숫자가 잠깐 보였다.
+   그런 위치는 held에 따로 두고 숫자는 바꾸지 않는다. 6초가 지나도 믿을 만한 위치가 안 오면 그제야 held를 쓴다(회색, "정확도 낮음"). */
+const FRESH_MS = 6000, ACC_SHOW = 50;
+let holdFrom = Date.now(), held = null, away = false;
+const holdOver = now => now < holdFrom || now - holdFrom > FRESH_MS;
 function onFix(p){
   geoError = null;
-  const t = Math.min(p.timestamp || Date.now(), Date.now());
-  lastFix = {lat: p.coords.latitude, lon: p.coords.longitude, acc: (p.coords.accuracy == null ? 99 : p.coords.accuracy), t};
-  onCourse = distM(lastFix, courseCenter()) <= (onCourse ? 1800 : 1500);    // 경계에서 워처가 켜졌다 꺼졌다 하지 않게 여유를 둔다
-  const m = state.ui.mark; if (m && !(Date.now() - new Date(m.t) < LONG_MS)) endMeasure();   // 끝내지 않고 둔 기준점은 3시간 뒤 버린다
-  startTeeCheck(lastFix); autoHoleCheck(lastFix); syncGeoMode();
+  const now = Date.now(), t = Math.min(p.timestamp || now, now), a = p.coords.accuracy;
+  const f = {lat: p.coords.latitude, lon: p.coords.longitude, acc: (a == null || a < 0 ? 99 : a), t};
+  f.ok = now - t <= FRESH_MS && f.acc <= ACC_SHOW;
+  if (f.ok) { lastFix = f; held = null; holdFrom = now; } else held = f;
+  const near = distM(f, courseCenter()) <= (onCourse ? 1800 : 1500);    // 경계에서 워처가 켜졌다 꺼졌다 하지 않게 여유를 둔다
+  if (near || f.ok) onCourse = near;                                    // 부정확한 위치 하나로 "코스 밖"이 되어 GPS가 꺼지지 않게 한다
+  const m = state.ui.mark; if (m && !(now - new Date(m.t) < LONG_MS)) endMeasure();   // 끝내지 않고 둔 기준점은 3시간 뒤 버린다
+  if (f.ok) { startTeeCheck(f); autoHoleCheck(f); }
+  syncGeoMode();
   renderGps();
 }
 /* 화면이 꺼져도 GPS를 유지할 조건(앱 전용): 잠금화면 거리 알림을 켰거나,
@@ -127,7 +148,7 @@ function wantBg(){
 function syncGeoMode(){ if (!nativeApp() || state.settings.testPos) return; if (wantBg() !== bgMode) startGeo(); }
 function courseCenter(){
   const cs = state.settings.course.holes.filter(h => h.center).map(h => h.center);
-  return cs.length ? {lat: median(cs.map(c => c.lat)), lon: median(cs.map(c => c.lon))} : {lat: COURSE_DEFAULT[0][1], lon: COURSE_DEFAULT[0][2]};
+  return cs.length ? {lat: median(cs.map(c => c.lat)), lon: median(cs.map(c => c.lon))} : {lat: COURSE_DEFAULT[0][1][0], lon: COURSE_DEFAULT[0][1][1]};
 }
 document.addEventListener('pointerdown', () => { lastActive = Date.now(); }, true);
 function onGeoErr(e){
@@ -135,8 +156,15 @@ function onGeoErr(e){
   renderGps();
 }
 function fixAge(){ return lastFix ? Math.max(0, Date.now() - lastFix.t) : Infinity; }
-function freshFix(maxAge){ return (lastFix && fixAge() <= (maxAge || 6000)) ? lastFix : null; }
-document.addEventListener('visibilitychange', () => { lastActive = Date.now(); if (document.visibilityState === 'visible') { startGeo(); requestWake(); } });
+function freshFix(maxAge){ return (lastFix && lastFix.ok && !lastFix.gone && fixAge() <= (maxAge || FRESH_MS)) ? lastFix : null; }
+/* 기록에 쓸 위치. 없으면 이유를 알리고 null */
+function needFix(){
+  const f = freshFix(); if (f) return f;
+  const b = held || lastFix;
+  toast(b && b.acc > ACC_SHOW && Date.now() - b.t <= FRESH_MS ? `GPS 정확도 ±${Math.round(b.acc)} m. 더 좋아질 때까지 기다리세요` : 'GPS 위치가 아직 없습니다. 잠시 기다리세요');
+  return null;
+}
+document.addEventListener('visibilitychange', () => { lastActive = Date.now(); if (document.visibilityState === 'visible') { startGeo(); requestWake(); } renderGps(); });
 
 let wakeLock = null;
 async function requestWake(){
@@ -180,8 +208,7 @@ function shotDistance(round, ev){
    그동안만 "저장"으로 클럽을 골라 한 줄 남길 수 있다(시작점·끝점·거리). 저장하면 그 자리가 다음 기준점이 된다.
    "측정 끝"을 누르거나 홀이 바뀌면 기준점은 다시 티로 돌아간다. */
 function startMeasure(){
-  const f = freshFix(6000);
-  if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return; }
+  const f = needFix(); if (!f) return;
   if (f.acc > 15) { toast(`GPS 정확도 ±${Math.round(f.acc)} m. 더 좋아질 때까지 기다리세요`); return; }
   const h = state.ui.hole; const c = holeCenter(h);
   state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: new Date().toISOString(), hole: h, dtg: c ? r1(distM(f, c)) : null};
@@ -190,8 +217,7 @@ function startMeasure(){
 function endMeasure(){ state.ui.mark = null; save(); lastNoticeAt = 0; syncGeoMode(); renderPlay(); }
 function saveMeasure(){
   const m = state.ui.mark; if (!m) return;
-  const f = freshFix(6000);
-  if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return; }
+  const f = needFix(); if (!f) return;
   const d = distM(m, f);
   pickClub({title: `${fmtDist(d)} 저장`, body: '클럽을 고르면 기록에 남습니다.', none: '클럽 없이 저장'}).then(club => {
     if (club === null) return;
@@ -217,9 +243,10 @@ function measuresOf(round){ return (round.events || []).filter(e => e.type === '
       다음 홀 티 20 m 안에 서 있으면 넘긴다. 단 이 홀이 된 지 3분이 지났어야 한다.
    공통: GPS 정확도 15 m 이하인 새 위치만 쓰고, 티 판정은 그린 30 m 밖에서만, 조건이 연속 두 번 맞아야 넘긴다.
    창(클럽 고르기·메뉴)이 떠 있는 동안에는 넘기지 않는다. 넘긴 뒤 되돌리면 그 홀에서는 다시 넘기지 않는다. */
-const AUTO = {teeR: 20, dwellR: 30, dwellMs: 60000, leaveR: 45, leaveFarR: 80, gapMs: 60000, wakeMs: 120000, minHoleMs: 180000, accMax: 15};
+const AUTO = {teeR: 20, dwellR: 30, dwellMs: 60000, leaveR: 45, leaveFarR: 80, gapMs: 60000, wakeMs: 120000, minHoleMs: 180000, accMax: 15,
+  lineR: 30, lineFarR: 60, farC: 150, lineGap: 40, backR: 40, catchMs: 480000, lineHits: 5};
 let auto = null, prevFixT = null;
-function autoReset(){ auto = {hole: state.ui.hole, dwell: 0, lastNear: false, wake: null, teeHits: 0, leaveHits: 0, blocked: false}; }
+function autoReset(){ auto = {hole: state.ui.hole, dwell: 0, lastNear: false, wake: null, teeHits: 0, leaveHits: 0, lineHits: 0, minG: null, blocked: false}; }
 function autoHoleCheck(f){
   if (!auto || auto.hole !== state.ui.hole) autoReset();
   if (f.acc > AUTO.accMax || (prevFixT != null && f.t <= prevFixT)) return;   // 부정확하거나 같은 위치가 다시 온 것은 없는 셈 친다
@@ -236,7 +263,21 @@ function autoHoleCheck(f){
   const atNextTee = !!next && !nearGreen && distM(f, next) <= AUTO.teeR;
   auto.teeHits = atNextTee && (finished || weak) ? auto.teeHits + 1 : 0;
   auto.leaveHits = finished && dG > (next ? AUTO.leaveFarR : AUTO.leaveR) ? auto.leaveHits + 1 : 0;
-  if ((auto.teeHits >= 2 || auto.leaveHits >= 2) && !$('#modal').classList.contains('show')) advanceHole();
+  /* ④ 따라잡기: 티에서 폰을 안 꺼내고 지나간 경우. 지금 홀과 다음 홀의 티→그린 선을 견줘, 다음 홀 선 위(30 m 안, 지금 홀 선에서
+     150 m 넘게 떨어졌으면 60 m 안)에 있고 지금 홀 선보다 40 m 넘게 더 가까우면 다음 홀에 와 있다고 본다. 옆 홀로 공이 넘어간 경우와 가리려고 증거를 하나 더 본다:
+     지금 홀 그린에 다가갔다가 40 m 넘게 다시 멀어졌거나, 이 홀이 된 지 8분이 지났거나. 한 번에 한 홀만 넘긴다. */
+  const H = hole(h), N = hole(h % 18 + 1); const since = Date.now() - (state.ui.holeSince || 0);
+  let onNext = false;
+  if (c && H.tee && N.tee && N.center && !nearGreen && since >= AUTO.minHoleMs) {
+    const dC = segDist(f, H.tee, c), dN = segDist(f, N.tee, N.center);
+    const back = auto.minG != null && dG >= auto.minG + AUTO.backR;
+    const woke = auto.wake != null && f.t - auto.wake <= AUTO.wakeMs;
+    onNext = dN <= (dC >= AUTO.farC ? AUTO.lineFarR : AUTO.lineR) && dC >= dN + AUTO.lineGap && (woke ? back || since >= AUTO.catchMs : back && auto.minG <= AUTO.dwellR);
+    auto.lineNeed = woke ? 2 : AUTO.lineHits;
+  }
+  auto.lineHits = onNext ? auto.lineHits + 1 : 0;
+  if (dG != null && (auto.minG == null || dG < auto.minG)) auto.minG = dG;
+  if ((auto.teeHits >= 2 || auto.leaveHits >= 2 || (onNext && auto.lineHits >= auto.lineNeed)) && !$('#modal').classList.contains('show')) advanceHole();
 }
 function advanceHole(){
   const from = state.ui.hole; const hadMark = state.ui.mark; const hadSince = state.ui.holeSince;
@@ -258,8 +299,7 @@ function startTeeCheck(f){
 const FIELD_LABEL = {center: '그린 중앙', front: '그린 앞', back: '그린 뒤', tee: '티'};
 /* 그 지점에 서서 현재 GPS 위치를 홀 좌표로 넣는다. 토스트의 "이전 값으로"로 5초 안에 되돌릴 수 있다. */
 function setPointFromGps(no, field){
-  const f = freshFix(6000);
-  if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return false; }
+  const f = needFix(); if (!f) return false;
   if (f.acc > 10) { toast(`GPS 정확도 ±${Math.round(f.acc)} m. 더 좋아질 때까지 기다리세요`); return false; }
   const H = hole(no); const prev = H[field] ? Object.assign({}, H[field]) : null;
   if (field === 'tee' && H.center && distM(f, H.center) < 60) { toast(`지금 ${no}번홀 그린 근처입니다. 홀 번호가 맞는지 보고 ▶로 넘긴 뒤 누르세요`); return false; }
@@ -270,8 +310,7 @@ function setPointFromGps(no, field){
   return true;
 }
 function recordGreenPoint(){
-  const h = state.ui.hole; const f = freshFix(6000);
-  if (!f) { toast('GPS 위치가 아직 없습니다. 잠시 기다리세요'); return; }
+  const h = state.ui.hole; const f = needFix(); if (!f) return;
   const H = hole(h);
   const info = k => H[k] ? `지금 위치에서 ${fmtDist(distM(f, H[k]))}` : '아직 없음';
   ask({title: `${h}번홀 좌표를 현재 위치로`,
@@ -510,9 +549,9 @@ function renderPlay(){
   $('#unitBtn').textContent = unitLabel();
   renderGps();
 }
-function renderMark(){
-  const m = state.ui.mark; const f = lastFix; const h = state.ui.hole; const tee = hole(h).tee;
-  document.body.classList.toggle('measuring', !!m);
+function renderMark(f, fresh){
+  const m = state.ui.mark; const h = state.ui.hole; const tee = hole(h).tee;
+  document.body.classList.toggle('measuring', !!m); $('#markline').classList.toggle('stale', !fresh);
   $('#measureBtn').textContent = m ? '여기서 다시' : '여기서 측정';
   const line = (lab, from) => `<span class="lab">${lab}</span><b>${f ? fmtNum(distM(from, f)) : '—'}</b><small>${unitLabel()}</small>`;
   setHtml($('#markline'), m ? line('기준점에서', m) : tee ? line('티에서', tee) : `<button id="teeHere" data-hole="${h}">여기를 ${h}번홀 티로 기록</button>`);
@@ -521,7 +560,14 @@ function renderMark(){
 }
 function setHtml(el, html){ if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
 function renderGps(){
-  const h = state.ui.hole; const H = hole(h); const c = H.center; const f = lastFix; const age = fixAge(); const fresh = age <= 6000;
+  const now = Date.now(), hidden = document.visibilityState === 'hidden';
+  if (away && !hidden) { if (lastFix && !freshFix()) lastFix.gone = true; held = null; holdFrom = now; }   // 화면이 다시 켜짐: 옛 위치의 숫자는 지우고 새 위치를 기다린다
+  away = hidden;
+  if (held && holdOver(now)) { lastFix = held; held = null; }          // 믿을 만한 위치가 6초째 없으면 있는 것이라도 보여 준다
+  const h = state.ui.hole; const H = hole(h); const c = H.center;
+  const f = lastFix && !lastFix.gone ? lastFix : null;                 // 숫자에 쓰는 위치
+  const st = f || held || lastFix;                                     // 상태 줄에 쓰는 위치
+  const fresh = !!f && !!freshFix(); const age = st ? Math.max(0, now - st.t) : Infinity;
   const db = $('#distblock'); db.classList.toggle('stale', !fresh);
   if (!c) {
     setHtml(db, `<div class="nocoord">${h}번홀 그린 좌표가 없습니다<br><button id="goSet" style="margin-top:10px">설정에서 입력</button></div>`);
@@ -536,16 +582,17 @@ function renderGps(){
     setHtml(db, `<div class="label">그린 중앙${state.settings.testPos ? ' <span class="badge">테스트 위치</span>' : ''}</div><div class="num">${fmtNum(distM(f, c))}<small>${unitLabel()}</small></div>${fb}`);
   }
   const g = $('#gps'); g.classList.remove('ok', 'warn', 'bad'); let txt;
-  if (!f) txt = geoError || 'GPS 대기 중…';
+  const cls = st ? (st.acc <= 5 ? 'ok' : st.acc <= 10 ? 'warn' : 'bad') : '';
+  if (!st) txt = geoError || 'GPS 대기 중…';
   else {
-    const cls = f.acc <= 5 ? 'ok' : f.acc <= 10 ? 'warn' : 'bad'; g.classList.add(cls);
+    g.classList.add(cls);
     const ageS = Math.round(age / 1000);
-    txt = `GPS ±${Math.round(f.acc)} m · ${fresh ? (ageS <= 1 ? '지금' : `${ageS}초 전`) : `${ageS}초 전 · 갱신 대기`}`;
+    txt = `GPS ±${Math.round(st.acc)} m · ${fresh ? (ageS <= 1 ? '지금' : `${ageS}초 전`) : age <= FRESH_MS && st.acc > ACC_SHOW ? '정확도 낮음' : `${ageS}초 전 · 갱신 대기`}`;
     if (geoError) txt += ` · ${geoError}`;
   }
   $('#gpsText').textContent = txt;
-  renderMark(); updateNotice();
-  const gs = $('#gpsSet'); if (gs) { gs.className = 'gps ' + (f ? (f.acc <= 5 ? 'ok' : f.acc <= 10 ? 'warn' : 'bad') : ''); $('#gpsSetText').textContent = txt; }
+  renderMark(f, fresh); updateNotice();
+  const gs = $('#gpsSet'); if (gs) { gs.className = 'gps ' + cls; $('#gpsSetText').textContent = txt; }
 }
 function openMenu(){
   ask({title: '메뉴', buttons: [
@@ -649,7 +696,7 @@ function renderSettings(){
   body.appendChild(ts); const tp = ts.querySelector('#testPos'); tp.value = coordInputText(s.testPos);
   tp.addEventListener('change', () => {
     const raw = tp.value.trim(); const w = ts.querySelector('#testPosW');
-    if (!raw) { s.testPos = null; w.textContent = ''; save(); startGeo(); toast('실제 GPS 사용'); return; }
+    if (!raw) { s.testPos = null; w.textContent = ''; save(); lastFix = null; held = null; holdFrom = Date.now(); startGeo(); toast('실제 GPS 사용'); return; }
     const p = parseCoord(raw); if (p.error) { w.textContent = p.error; return; }
     s.testPos = {lat: p.lat, lon: p.lon}; tp.value = coordInputText(s.testPos); w.textContent = ''; save(); startGeo(); toast('테스트 위치 사용 중');
   });
@@ -729,5 +776,5 @@ function boot(){
   setInterval(() => { renderGps(); syncGeoMode(); }, 500);
   if (!nativeApp() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
-window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, get auto(){ return auto; }};
+window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, segDist, get auto(){ return auto; }};
 boot();

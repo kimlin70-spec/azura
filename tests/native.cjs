@@ -187,7 +187,7 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     ok((await watcherIds()).join() === (w1 ? w1.id : ''), '활성 워처 1개(fg)');
     ok((await text('#gpsText')).startsWith('GPS 대기 중'), '위치 오기 전 GPS 대기 중 표시');
     ok(A.logCount('AzuraNative first fix ±4 m') === 0, '위치 오기 전에는 first fix 표식 없음');
-    const hole1 = await page.evaluate(() => ({lat: COURSE_DEFAULT[0][1], lon: COURSE_DEFAULT[0][2], src: window.__azura.state.settings.course.holes[0].center.src}));
+    const hole1 = await page.evaluate(() => ({lat: COURSE_DEFAULT[0][1][0], lon: COURSE_DEFAULT[0][1][1], src: window.__azura.state.settings.course.holes[0].center.src}));
     ok(hole1.src === 'default', '1번홀 그린 좌표는 COURSE_DEFAULT 기본값');
     await pushLoc(w1.id, TEE); await sleep(300);
     const d0 = await hav(TEE, hole1);
@@ -351,6 +351,10 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       await pushLoc((await watcherIds())[0], onC); await sleep(400);
       const after = await callsOf('BackgroundGeolocation', 'addWatcher');
       ok(after.length === before.length + 1 && !!after[after.length - 1].options.backgroundMessage && (await watcherIds()).length === 1, '코스 안에 들어오면 bg 워처로 바뀜(화면이 꺼져도 자동 홀 넘김이 동작하도록)');
+      // 12c) 주머니 속 기지국 위치(±1500 m, 2 km 밖) 하나로 "코스 밖"이 되어 GPS가 꺼지거나 숫자가 바뀌지 않는다
+      const nBefore = await num('#distblock .num');
+      await pushLoc((await watcherIds())[0], {lat: hole1.lat + 0.02, lon: hole1.lon}, 1500); await sleep(400);
+      ok((await callsOf('BackgroundGeolocation', 'addWatcher')).length === after.length && (await num('#distblock .num')) === nBefore, `부정확한 먼 위치 하나: bg 워처 유지, 숫자 그대로 (${nBefore})`);
       // 화면이 꺼진 지 90분이 넘으면 위치가 안 들어와도(타이머) fg 워처로 내려 GPS 서비스를 끈다. 측정 기준점이 남아 있어도 같다
       await page.evaluate(() => { window.__azura.state.ui.mark = {lat: 0, lon: 0, acc: 4, t: new Date().toISOString(), hole: 1, dtg: null};
         Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); document.dispatchEvent(new Event('visibilitychange')); });
@@ -402,7 +406,7 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     ok(!!w1 && !('backgroundMessage' in w1.options) && w1.options.requestPermissions === true, `(i) 라운드 없음 → fg 워처(backgroundMessage 없음) ${w1 ? JSON.stringify(w1.options) : ''}`);
     ok(I.logs.filter(m => m.text.startsWith('AzuraNative first fix')).length === 0, '(i) 위치 오기 전에는 first fix 표식 없음');
     await pushLoc(w1.id, TEE); await sleep(300);
-    const hole1 = await page.evaluate(() => ({lat: COURSE_DEFAULT[0][1], lon: COURSE_DEFAULT[0][2]}));
+    const hole1 = await page.evaluate(() => ({lat: COURSE_DEFAULT[0][1][0], lon: COURSE_DEFAULT[0][1][1]}));
     const d0 = await I.hav(TEE, hole1);
     ok(near(await num('#distblock .num'), Math.round(d0), 1) && /GPS ±4 m/.test(await text('#gpsText')), `(i) 가짜 위치 → 거리 ${Math.round(d0)} m, GPS ±4 m 표시`);
     ok(I.logCount('AzuraNative first fix ±4 m') === 1, "(i) 첫 위치 → 콘솔 표식 'AzuraNative first fix ±4 m' 1회");

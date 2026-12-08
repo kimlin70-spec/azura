@@ -23,6 +23,7 @@
   const Notif = isAndroid ? plugin('LocalNotifications') : null;
   const Lock = isAndroid ? plugin('AzuraLock') : null;   // apk/android의 자체 플러그인: 잠금화면 위에 앱 표시
   const Voice = isAndroid ? plugin('AzuraVoice') : null; // apk/android의 자체 플러그인: 내장 음성으로 읽기
+  const Compass = isAndroid ? plugin('AzuraCompass') : null; // apk/android의 자체 플러그인: 폰이 향한 방향(진북 기준)
   const say = (msg, action) => { if (typeof window.toast === 'function') window.toast(msg, action); else console.log(msg); };
   const errText = e => (e && e.message) || String(e);
 
@@ -229,6 +230,18 @@
     openSettings(){ return Voice.openAppSettings().catch(() => {}); }
   };
 
+  /* ---------- 그린 방향 화살표 (안드로이드) ----------
+     compass.start(pos, cb): 그 자리의 편각으로 보정한 방향을 cb({heading 0~360, accuracy -1~3})로 계속 보낸다.
+     앱이 뒤로 가면 플러그인이 센서를 끄고 돌아오면 다시 켠다. 센서가 없으면 조용히 아무것도 하지 않는다. */
+  let compassOn = false;
+  const compass = {
+    start(pos, cb){
+      if (compassOn) return; compassOn = true;
+      Promise.resolve(Compass.addListener('heading', cb)).catch(() => {});
+      Compass.start({lat: pos.lat, lon: pos.lon}).catch(e => { compassOn = false; console.warn('AzuraNative: 나침반 없음: ' + errText(e)); });
+    }
+  };
+
   /* ---------- 화면 켜두기 ---------- */
   function keepAwake(on){ return (on ? KeepAwake.keepAwake() : KeepAwake.allowSleep()).catch(() => {}); }
 
@@ -242,6 +255,6 @@
   });
 
   // 잠금화면 표시·거리 알림·음성 안내는 안드로이드에만 있다. iOS에서는 속성 자체를 두지 않아 app.js가 메뉴 항목을 보여주지 않는다.
-  window.AzuraNative = Object.assign({isNative: true, platform, geo, exportFile, keepAwake}, isAndroid ? {lockScreen, distanceNotice, voice} : {});
+  window.AzuraNative = Object.assign({isNative: true, platform, geo, exportFile, keepAwake}, isAndroid ? {lockScreen, distanceNotice, voice, compass} : {});
   console.log('AzuraNative ready ' + platform);
 })();

@@ -136,7 +136,7 @@ function onFix(p){
   const near = distM(f, courseCenter()) <= (onCourse ? 1800 : 1500);    // 경계에서 워처가 켜졌다 꺼졌다 하지 않게 여유를 둔다
   if (near || f.ok) onCourse = near;                                    // 부정확한 위치 하나로 "코스 밖"이 되어 GPS가 꺼지지 않게 한다
   const m = state.ui.mark; if (m && !(now - new Date(m.t) < LONG_MS)) endMeasure();   // 끝내지 않고 둔 기준점은 3시간 뒤 버린다
-  if (f.ok) { startTeeCheck(f); autoHoleCheck(f); voiceCheck(f); }
+  if (f.ok) { startTeeCheck(f); autoHoleCheck(f); voiceCheck(f); startCompass(f); }
   syncGeoMode();
   renderGps();
 }
@@ -360,6 +360,34 @@ function setPractice(on){
   st.courseAlt = st.course; st.course = other; st.practice = !!on;
   state.ui.hole = 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); voiceReset(); lastNoticeAt = 0; renderPlay();
   toast(on ? '연습 코스로 바꿨습니다. 실제 코스 좌표는 그대로 보관됩니다' : '실제 코스로 돌아왔습니다');
+}
+
+/* ---------- 그린 방향 화살표 (안드로이드 앱) ----------
+   폰을 들면 화살표가 그린 중앙 쪽을 가리킨다. 그린 방위는 GPS 위치와 그린 좌표로 구하고(정확),
+   폰이 향한 방향은 나침반 센서에서 온다(오차 5~15도, 쇠붙이 근처에서는 더 큼). 센서 정확도가 낮으면 회색 점선으로 바뀐다.
+   정확한 새 위치가 없거나 그린 10 m 안이면 숨긴다(가까우면 방위가 GPS 오차에 휘둘린다). */
+let compass = null;       // {h: 폰 윗변 방향(진북 기준 도), acc: 센서 정확도 -1~3, t}
+function bearing(a, b){
+  const r = Math.PI / 180, dl = (b.lon - a.lon) * r;
+  const y = Math.sin(dl) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos(dl);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+function startCompass(f){
+  const n = nativeApp(); if (!n || !n.compass || compass) return;
+  compass = {h: null, acc: -1, t: 0};
+  n.compass.start(f, e => { if (!e || typeof e.heading !== 'number') return; compass.h = e.heading; compass.acc = e.accuracy == null ? -1 : e.accuracy; compass.t = Date.now(); renderCompass(); });
+}
+function renderCompass(){
+  const el = $('#compass'); if (!el) return;
+  const f = freshFix(), c = holeCenter(state.ui.hole);
+  const show = !!compass && compass.h != null && Date.now() - compass.t < 3000 && !!f && !!c && distM(f, c) > 10;
+  if (el.hidden === show) el.hidden = !show;
+  if (!show) return;
+  el.firstElementChild.style.transform = `rotate(${Math.round((bearing(f, c) - compass.h + 360) % 360)}deg)`;
+  el.classList.toggle('weak', compass.acc >= 0 && compass.acc <= 1);
+}
+function compassHelp(){
+  toast(compass && compass.acc >= 0 && compass.acc <= 1 ? '나침반 정확도가 낮습니다. 폰을 8자로 몇 번 돌려 주세요' : '화살표가 그린 중앙 쪽입니다. 오차가 5~15도 있고 쇠붙이 근처에서는 더 틀어집니다');
 }
 
 const FIELD_LABEL = {center: '그린 중앙', front: '그린 앞', back: '그린 뒤', tee: '티'};
@@ -634,7 +662,7 @@ function renderGps(){
   const f = lastFix && !lastFix.gone ? lastFix : null;                 // 숫자에 쓰는 위치
   const st = f || held || lastFix;                                     // 상태 줄에 쓰는 위치
   const fresh = !!f && !!freshFix(); const age = st ? Math.max(0, now - st.t) : Infinity;
-  const db = $('#distblock'); db.classList.toggle('stale', !fresh);
+  const db = $('#distin'); $('#distblock').classList.toggle('stale', !fresh);
   if (!c) {
     setHtml(db, `<div class="nocoord">${h}번홀 그린 좌표가 없습니다<br><button id="goSet" style="margin-top:10px">설정에서 입력</button></div>`);
     $('#goSet').onclick = () => nav('settings');
@@ -657,7 +685,7 @@ function renderGps(){
     if (geoError) txt += ` · ${geoError}`;
   }
   $('#gpsText').textContent = txt;
-  renderMark(f, fresh); updateNotice();
+  renderMark(f, fresh); renderCompass(); updateNotice();
   const gs = $('#gpsSet'); if (gs) { gs.className = 'gps ' + cls; $('#gpsSetText').textContent = txt; }
 }
 function openMenu(){
@@ -834,6 +862,7 @@ function refreshWarns(extra){
 
 /* ---------- 시작 ---------- */
 function boot(){
+  $('#compass').onclick = compassHelp;
   $('#prevHole').onclick = () => setHole((state.ui.hole + 16) % 18 + 1);
   $('#nextHole').onclick = () => setHole(state.ui.hole % 18 + 1);
   $('#holeBtn').onclick = pickHole;
@@ -851,5 +880,5 @@ function boot(){
   setInterval(() => { renderGps(); syncGeoMode(); }, 500);
   if (!nativeApp() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
-window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, VOICE, segDist, setPractice, setVoice, get auto(){ return auto; }};
+window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, VOICE, segDist, bearing, setPractice, setVoice, get auto(){ return auto; }};
 boot();

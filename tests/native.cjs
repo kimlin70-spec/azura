@@ -54,7 +54,8 @@ function fakeBridge(cfg) {
       H('KeepAwake', {keepAwake: 'promise', allowSleep: 'promise'}),
       H('LocalNotifications', {checkPermissions: 'promise', requestPermissions: 'promise', createChannel: 'promise', schedule: 'promise', cancel: 'promise'}),
       H('AzuraLock', {setShowWhenLocked: 'promise'}),
-      H('AzuraVoice', {speak: 'promise', status: 'promise', openAppSettings: 'promise'})],
+      H('AzuraVoice', {speak: 'promise', status: 'promise', openAppSettings: 'promise'}),
+      H('AzuraCompass', {start: 'promise', stop: 'promise', addListener: 'callback', removeListener: 'promise'})],
     nativePromise(plugin, method, options) {
       window.__calls.push({plugin, method, options: options == null ? null : options});
       const key = plugin + '.' + method;
@@ -427,6 +428,33 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       ok(!('backgroundMessage' in before[before.length - 1].options) && after.length === before.length + 1 && !!after[after.length - 1].options.backgroundMessage, '음성 안내를 끄면 fg 워처, 코스 안에서 켜면 bg 워처(자동 홀 넘김이 꺼져 있어도)');
       await page.evaluate(() => { window.__azura.setVoice(false); Date.now = window.__now0; window.__voiceStatus = null; const s = window.__azura.state; s.ui.hole = 1; window.__azura.save(); window.__azura.renderPlay(); });
       await sleep(300);
+    }
+
+    // 12e) 그린 방향 화살표: 방향 센서 값이 오면 (그린 방위 − 폰 방향)만큼 돌린 화살표. 정확도가 낮으면 회색, 값이 끊기거나 그린 바로 앞이면 숨김
+    {
+      const head = (h, acc = 3) => page.evaluate(([h, acc]) => window.__listeners['AzuraCompass:heading']({heading: h, accuracy: acc}), [h, acc]);
+      const rot = () => page.evaluate(() => { const el = document.getElementById('compass'); const m = /rotate\((-?\d+)deg\)/.exec(el.firstElementChild.style.transform || ''); return {hidden: el.hidden, weak: el.classList.contains('weak'), deg: m ? +m[1] : null}; });
+      const cs = await callsOf('AzuraCompass', 'start');
+      ok(cs.length === 1 && typeof cs[0].options.lat === 'number' && typeof cs[0].options.lon === 'number' && (await page.evaluate(() => typeof window.__listeners['AzuraCompass:heading'])) === 'function', `첫 위치에서 나침반을 한 번만 켬(편각 계산용 좌표 전달) ${JSON.stringify(cs.map(c => c.options))}`);
+      ok((await rot()).hidden === true, '방향 값이 오기 전에는 화살표 숨김');
+      const P = {lat: hole1.lat - 0.002, lon: hole1.lon};                       // 1번홀 그린의 정남쪽 220 m → 그린 방위 0도(북)
+      await pushLoc((await watcherIds())[0], P); await sleep(300);
+      await head(0); let r = await rot();
+      ok(r.hidden === false && r.deg === 0 && !r.weak, `폰이 북쪽, 그린도 북쪽 → 화살표 위(0도) ${JSON.stringify(r)}`);
+      await head(90); r = await rot();
+      ok(r.deg === 270, `폰을 동쪽으로 돌리면 화살표는 왼쪽(270도) ${JSON.stringify(r)}`);
+      await head(350); r = await rot();
+      ok(r.deg === 10, `폰이 350도면 화살표 10도 ${JSON.stringify(r)}`);
+      await head(0, 1); r = await rot();
+      ok(r.weak === true, '센서 정확도가 낮으면 회색 점선');
+      await page.locator('#compass').click(); await sleep(150);
+      ok(/8자/.test(await text('#toast')), '화살표를 누르면 보정 안내');
+      await head(0, 3); await pushLoc((await watcherIds())[0], {lat: hole1.lat - 0.00005, lon: hole1.lon}); await sleep(300);
+      ok((await rot()).hidden === true, '그린 10 m 안에서는 숨김');
+      await pushLoc((await watcherIds())[0], P); await sleep(300); await head(0);
+      ok((await rot()).hidden === false, '다시 멀어지면 표시');
+      await sleep(3600);
+      ok((await rot()).hidden === true, '방향 값이 3초 넘게 끊기면 숨김(0.5초마다 다시 그림)');
     }
 
     // 13) 오류 없음, safe-area 스타일은 안드로이드(inset 0)에서 아무 영향 없음

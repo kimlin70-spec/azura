@@ -31,6 +31,12 @@ textarea{min-height:140px}
 @media (max-width:380px){.topbar .holebtn{font-size:17px}}
 .content{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .distblock{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:140px}
+.distblock{position:relative}
+.compass{position:absolute;top:0;right:0;width:68px;height:68px;min-height:0;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--bg,#fff);border:2px solid var(--accent)}
+.compass[hidden]{display:none}
+.compass svg{fill:var(--accent)}
+.compass.weak{border-color:#9a9a9a;border-style:dashed}
+.compass.weak svg{fill:#9a9a9a}
 .distblock .label{font-size:16px;color:var(--muted)}
 .distblock .num{font-size:clamp(56px,26vw,128px);font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .distblock .num small{font-size:.3em;font-weight:600;color:var(--muted);margin-left:4px}
@@ -115,7 +121,7 @@ tr.tot td{font-weight:800}
     <button id="menuBtn" aria-label="메뉴">⋯</button>
   </div>
   <div class="content">
-    <div class="distblock" id="distblock"></div>
+    <div class="distblock" id="distblock"><div id="distin"></div><button class="compass" id="compass" aria-label="그린 방향" hidden><svg viewBox="0 0 64 64" width="56" height="56"><path d="M32 6 L46 40 L32 33 L18 40 Z"/></svg></button></div>
     <div class="gps" id="gps"><span class="dot"></span><span id="gpsText">GPS 대기 중…</span></div>
     <div class="markline" id="markline"></div>
     <div class="last" id="last"></div>

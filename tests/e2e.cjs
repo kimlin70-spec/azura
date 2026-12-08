@@ -365,6 +365,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const pr3 = await page.evaluate(() => { const st = window.__azura.state.settings; return {p: st.practice, c4: st.course.holes[3].center.lat, alt: st.courseAlt.holes[0].tee}; });
   ok(pr3.p === false && near(pr3.c4, -17.7113541, 1e-9) && pr3.alt && pr3.alt.src === 'gps' && (await page.locator('#practiceBtn').innerText()) === '연습 코스 켜기', '설정에서 끄면 실제 코스가 돌아오고, 찍어 둔 연습 좌표는 다음을 위해 남음');
   ok((await page.locator('#menuBtn').count()) === 1 && !(await page.evaluate(() => !!window.AzuraNative)), '브라우저(웹앱)에는 음성 안내가 없음');
+  ok(await page.evaluate(() => document.getElementById('compass').hidden === true && window.__azura.bearing({lat: 0, lon: 0}, {lat: 1, lon: 0}) < 1e-6 && Math.abs(window.__azura.bearing({lat: 0, lon: 0}, {lat: 0, lon: 1}) - 90) < 1e-6 && Math.abs(window.__azura.bearing({lat: -17.71, lon: 49.51}, {lat: -17.72, lon: 49.51}) - 180) < 1e-6), '브라우저에는 그린 방향 화살표가 없음, 방위 계산은 북 0·동 90·남 180');
 
   ok(errors.length === 0, `페이지 오류 없음 ${errors.length ? JSON.stringify(errors) : ''}`);
   await browser.close(); server.close();

@@ -455,6 +455,11 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       ok((await rot()).hidden === false, '다시 멀어지면 표시');
       await sleep(3600);
       ok((await rot()).hidden === true, '방향 값이 3초 넘게 끊기면 숨김(0.5초마다 다시 그림)');
+      await pushLoc((await watcherIds())[0], P); await sleep(300);
+      await page.locator('#mapBtn').click(); await sleep(150);
+      const open1 = await page.evaluate(() => !document.getElementById('holemap').hidden);
+      await back(); await sleep(150);
+      ok(open1 && (await page.evaluate(() => document.getElementById('holemap').hidden)) && (await active()) === 's-play', '홀 그림이 열려 있을 때 뒤로 가기 → 그림만 닫힘');
     }
 
     // 13) 오류 없음, safe-area 스타일은 안드로이드(inset 0)에서 아무 영향 없음

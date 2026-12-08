@@ -249,6 +249,8 @@
   if (isAndroid) App.addListener('backButton', () => {
     const modal = document.getElementById('modal');
     if (modal && modal.classList.contains('show')) { modal.click(); return; }
+    const hm = document.getElementById('holemap');
+    if (hm && !hm.hidden) { hm.click(); return; }
     const active = document.querySelector('.screen.active');
     if (active && active.id !== 's-play' && typeof window.nav === 'function') { window.nav('play'); return; }
     App.minimizeApp().catch(() => {});

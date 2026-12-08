@@ -34,6 +34,20 @@ textarea{min-height:140px}
 .distblock{position:relative}
 .compass{position:absolute;top:0;right:0;width:68px;height:68px;min-height:0;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--bg,#fff);border:2px solid var(--accent)}
 .compass[hidden]{display:none}
+.mapbtn{position:absolute;top:0;left:0;width:68px;height:68px;min-height:0;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--bg,#fff);border:2px solid var(--accent)}
+.mapbtn[hidden]{display:none}
+.mapbtn svg{fill:var(--accent);stroke:var(--accent)}
+.holemap{position:fixed;inset:0;z-index:40;background:#b9d6ab;display:flex;flex-direction:column;align-items:stretch}
+.holemap[hidden]{display:none}
+.holemap svg{flex:1;min-height:0;width:100%}
+.holemap .maphead,.holemap .mapfoot{background:#fff;text-align:center;font-weight:800;padding:12px 8px;font-size:20px;font-variant-numeric:tabular-nums}
+.holemap .mapfoot{color:#d9480f;font-size:18px}
+.holemap .maphint{background:#fff;text-align:center;color:#777;font-size:13px;padding:0 8px 10px}
+.holemap .mw{fill:#7fb7e6;stroke:#5a97cc}.holemap .mb{fill:#ecdcaa;stroke:#cdb878}.holemap .mt{fill:#5e9e5a;stroke:#3f7a3c}.holemap .mg{fill:#4fa657;stroke:#2f7d39}
+.holemap .ml{stroke:#fff;stroke-width:2;stroke-dasharray:7 7}
+.holemap line.mk{stroke:#fff;stroke-width:2}.holemap text.mk{fill:#fff;font-size:13px;font-weight:700}
+.holemap .mp{fill:#fff}.holemap .mc{fill:#fff;stroke:#2f7d39;stroke-width:2}
+.holemap line.me{stroke:#d9480f;stroke-width:2.5}.holemap circle.me{fill:#d9480f;stroke:#fff;stroke-width:3}
 .compass svg{fill:var(--accent)}
 .compass.weak{border-color:#9a9a9a;border-style:dashed}
 .compass.weak svg{fill:#9a9a9a}
@@ -121,7 +135,7 @@ tr.tot td{font-weight:800}
     <button id="menuBtn" aria-label="메뉴">⋯</button>
   </div>
   <div class="content">
-    <div class="distblock" id="distblock"><div id="distin"></div><button class="compass" id="compass" aria-label="그린 방향" hidden><svg viewBox="0 0 64 64" width="56" height="56"><path d="M32 6 L46 40 L32 33 L18 40 Z"/></svg></button></div>
+    <div class="distblock" id="distblock"><div id="distin"></div><button class="mapbtn" id="mapBtn" aria-label="홀 그림" hidden><svg viewBox="0 0 64 64" width="40" height="40"><path d="M30 56 V14" fill="none" stroke-width="4" stroke-linecap="round"/><path d="M30 14 L50 22 L30 30 Z"/><ellipse cx="30" cy="56" rx="14" ry="4" fill="none" stroke-width="3"/></svg></button><button class="compass" id="compass" aria-label="그린 방향" hidden><svg viewBox="0 0 64 64" width="56" height="56"><path d="M32 6 L46 40 L32 33 L18 40 Z"/></svg></button></div>
     <div class="gps" id="gps"><span class="dot"></span><span id="gpsText">GPS 대기 중…</span></div>
     <div class="markline" id="markline"></div>
     <div class="last" id="last"></div>
@@ -141,6 +155,7 @@ tr.tot td{font-weight:800}
   <div class="content" id="roundsBody"></div>
 </section>
 <div id="toast"></div>
+<div class="holemap" id="holemap" hidden></div>
 <div id="modal"></div>
 <input type="file" id="importFile" accept="application/json,.json" class="sr">
 <script src="./app.js"></script>

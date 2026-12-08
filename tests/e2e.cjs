@@ -367,6 +367,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok((await page.locator('#menuBtn').count()) === 1 && !(await page.evaluate(() => !!window.AzuraNative)), '브라우저(웹앱)에는 음성 안내가 없음');
   ok(await page.evaluate(() => document.getElementById('compass').hidden === true && window.__azura.bearing({lat: 0, lon: 0}, {lat: 1, lon: 0}) < 1e-6 && Math.abs(window.__azura.bearing({lat: 0, lon: 0}, {lat: 0, lon: 1}) - 90) < 1e-6 && Math.abs(window.__azura.bearing({lat: -17.71, lon: 49.51}, {lat: -17.72, lon: 49.51}) - 180) < 1e-6), '브라우저에는 그린 방향 화살표가 없음, 방위 계산은 북 0·동 90·남 180');
 
+  // 15) 홀 그림: 티와 그린 좌표가 있는 홀에서 버튼 → 그린·벙커·내 위치가 그려진 그림, 누르면 닫힘. 좌표가 없으면 버튼 없음
+  await page.locator('#s-settings [data-nav="play"]').click(); await sleep(200);
+  await page.evaluate(() => { const s = window.__azura.state; s.ui.hole = 4; s.ui.holeSince = Date.now(); window.__azura.save(); window.__azura.renderPlay(); });
+  await fix(A4); await sleep(100);
+  ok(!(await page.evaluate(() => document.getElementById('mapBtn').hidden)) && (await page.evaluate(() => document.getElementById('holemap').hidden)), '티·그린 좌표가 있는 홀: 홀 그림 버튼 보임, 그림은 닫혀 있음');
+  await page.locator('#mapBtn').click(); await sleep(150);
+  const hm = await page.evaluate(() => { const el = document.getElementById('holemap'); const q = s => el.querySelectorAll(s).length; return {open: !el.hidden, g: q('polygon.mg'), b: q('polygon.mb'), w: q('polygon.mw'), t: q('polygon.mt'), me: q('circle.me'), head: el.querySelector('.maphead').textContent, foot: el.querySelector('.mapfoot').textContent, n: window.__azura.SHAPES.length}; });
+  ok(hm.open && hm.g === 1 && hm.b >= 5 && hm.w >= 1 && hm.t === 1 && hm.me === 1 && hm.n === 18 && /^4번홀 · 파4 · 373 m$/.test(hm.head) && hm.foot.startsWith(`그린 ${nA} m · 티에서 `), `홀 그림: 그린 1, 벙커 ${hm.b}, 물 ${hm.w}, 티 1, 내 위치 1 · "${hm.head}" · "${hm.foot}"`);
+  await fix(along(T4, G4, 0.7)); await sleep(100);
+  ok((await page.evaluate(() => document.querySelector('#holemap .mapfoot').textContent)) !== hm.foot, '열려 있는 동안 위치가 바뀌면 그림도 바뀜');
+  await fix({lat: -17.70, lon: 49.52}); await sleep(100);
+  ok((await page.evaluate(() => document.querySelectorAll('#holemap circle.me').length)) === 0 && /위치 표시 없음/.test(await page.evaluate(() => document.querySelector('#holemap .mapfoot').textContent)), '홀에서 멀리 떨어져 있으면 내 위치 점은 그리지 않음');
+  await page.locator('#holemap').click(); await sleep(150);
+  ok(await page.evaluate(() => document.getElementById('holemap').hidden), '그림을 누르면 닫힘');
+  await page.evaluate(() => window.__azura.setPractice(true)); await sleep(200);
+  ok(await page.evaluate(() => document.getElementById('mapBtn').hidden), '좌표가 없는 홀(연습 코스의 빈 홀)에는 버튼 없음');
+  await page.evaluate(() => window.__azura.setPractice(false)); await sleep(200);
+
   ok(errors.length === 0, `페이지 오류 없음 ${errors.length ? JSON.stringify(errors) : ''}`);
   await browser.close(); server.close();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');

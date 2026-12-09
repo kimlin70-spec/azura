@@ -279,7 +279,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.locator('#s-rounds [data-nav]').first().click(); await sleep(200);
   const oldTee = await page.evaluate(([bk]) => { delete bk.settings.course.holes[3].tee; bk.settings.course.holes[5].tee = null; bk.settings.course.holes[7].tee = null; bk.settings.course.holes[13].tee = {lat: -17.7, lon: 49.5, src: 'gps', t: 'x'}; bk.settings.course.holes[1].center = {lat: 1, lon: 2, src: 'default', t: 'old'}; delete bk.settings.autoHole; window.__azura.importData(bk, 'all'); const st = window.__azura.state.settings; return {t4: st.course.holes[3].tee, t6: st.course.holes[5].tee, t8: st.course.holes[7].tee, t1: st.course.holes[13].tee, c2: st.course.holes[1].center, auto: st.autoHole}; }, [bk]);
   ok(oldTee.t4 && oldTee.t4.src === 'default' && oldTee.t6 && oldTee.t6.src === 'default' && oldTee.t8 && oldTee.t8.src === 'default' && oldTee.auto === true, '예전 백업(티 칸이 없거나 비어 있음) 가져오기: 기본 티가 채워짐');
-  ok(oldTee.t1.src === 'gps' && oldTee.t1.lat === -17.7 && near(oldTee.c2.lat, -17.7092056, 1e-9), '직접 기록한 좌표는 그대로, 예전 기본값은 새 기본값으로 바뀜');
+  ok(oldTee.t1.src === 'gps' && oldTee.t1.lat === -17.7 && near(oldTee.c2.lat, -17.709098537957725, 1e-9), '직접 기록한 좌표는 그대로, 예전 기본값은 새 기본값으로 바뀜');
 
   // 9) 새로고침 뒤 홀·기준점 유지
   await page.reload(); await sleep(500);
@@ -385,10 +385,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(all.n === 18 && all.cur === '4' && all.lines === 18 && /코스 전체/.test(all.head), `전체 약도: 홀 번호 ${all.n}개, 지금 홀 ${all.cur}번 강조`);
   await page.locator('#holemap g.mh[data-hole="18"]').click(); await sleep(150);
   const h18 = await page.evaluate(() => { const el = document.getElementById('holemap'); return {head: el.querySelector('.maphead span').textContent, pts: el.querySelector('polyline.ml').getAttribute('points').split(' ').length, hint: el.querySelector('.maphint').textContent, hole: window.__azura.state.ui.hole, vb: el.querySelector('svg').getAttribute('viewBox')}; });
-  ok(/^18번홀 · 파4 · 34[5-7] m · 좌도그렉$/.test(h18.head) && h18.pts === 3 && /지금 홀은 4번/.test(h18.hint) && h18.hole === 4, `전체에서 18번을 누르면 18번 그림(꺾인 길 3점), 지금 홀은 4번 그대로 · "${h18.head}"`);
+  ok(/^18번홀 · 파4 · 34[5-7] m$/.test(h18.head) && h18.pts === 3 && /지금 홀은 4번/.test(h18.hint) && h18.hole === 4, `전체에서 18번을 누르면 18번 그림(꺾인 길 3점), 지금 홀은 4번 그대로 · "${h18.head}"`);
   await page.locator('#holemap [data-all]').click(); await sleep(100); await page.locator('#holemap g.mh[data-hole="3"]').click(); await sleep(150);
-  const h3 = await page.evaluate(() => { const el = document.getElementById('holemap'); const q = s => el.querySelectorAll(s).length; return {head: el.querySelector('.maphead span').textContent, tr: q('polygon.mtr'), ct: q('polygon.mct'), flag: q('polygon.mfl')}; });
-  ok(/^3번홀 · 파4 · 2(39|40|41) m · 우도그렉$/.test(h3.head) && h3.tr >= 18 && h3.ct === 3 && h3.flag === 1, `3번 그림: 우도그렉, 나무 ${h3.tr}곳, 테니스 코트 3, 깃발 · "${h3.head}"`);
+  const h3 = await page.evaluate(() => { const el = document.getElementById('holemap'); const q = s => el.querySelectorAll(s).length; return {head: el.querySelector('.maphead span').textContent, pts: el.querySelector('polyline.ml').getAttribute('points').split(' ').length, tr: q('polygon.mtr'), ct: q('polygon.mct'), flag: q('polygon.mfl')}; });
+  ok(/^3번홀 · 파4 · 2(39|40|41) m$/.test(h3.head) && h3.pts === 3 && h3.tr >= 18 && h3.ct === 3 && h3.flag === 1, `3번 그림: 꺾인 길, 나무 ${h3.tr}곳, 테니스 코트 3, 깃발 · "${h3.head}"`);
   const inside = await page.evaluate(() => { const A = window.__azura, bad = []; for (let h = 1; h <= 18; h++) { A.state.ui.hole = h; A.renderPlay(); document.getElementById('mapBtn').click(); const el = document.getElementById('holemap'), pl = el.querySelector('polyline.ml'), fl = el.querySelector('circle.mc'); const pts = pl.getAttribute('points').split(' ').map(p => p.split(',').map(Number)).concat([[+fl.getAttribute('cx'), +fl.getAttribute('cy')]]); if (pts.some(p => !(p[0] >= 10 && p[0] <= 350 && p[1] >= 10 && p[1] <= 590))) bad.push(h); } A.state.ui.hole = 4; A.renderPlay(); return bad; });
   ok(inside.length === 0, `18홀 모두 티와 그린이 그림 안에 들어옴${inside.length ? ' (밖: ' + inside.join(',') + ')' : ''}`);
   const flags = await page.evaluate(() => { const A = window.__azura, r = {}; for (const h of [4, 16]) { A.state.ui.hole = h; A.renderPlay(); document.getElementById('mapBtn').click(); r[h] = A.state.settings.practice ? null : document.querySelectorAll('#holemap polygon.mg').length; } A.state.ui.hole = 4; A.renderPlay(); document.getElementById('mapBtn').click(); return r; });

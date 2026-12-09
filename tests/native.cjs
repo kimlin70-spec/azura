@@ -432,15 +432,15 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
 
     // 12e) 그린 방향 화살표: 방향 센서 값이 오면 (그린 방위 − 폰 방향)만큼 돌린 화살표. 정확도가 낮으면 회색, 값이 끊기거나 그린 바로 앞이면 숨김
     {
-      const head = (h, acc = 3) => page.evaluate(([h, acc]) => window.__listeners['AzuraCompass:heading']({heading: h, accuracy: acc}), [h, acc]);
-      const rot = () => page.evaluate(() => { const el = document.getElementById('compass'); const m = /rotate\((-?\d+)deg\)/.exec(el.firstElementChild.style.transform || ''); return {hidden: el.hidden, weak: el.classList.contains('weak'), deg: m ? +m[1] : null}; });
+      const head = (h, acc = 3, error = 8, field = 1.02) => page.evaluate(([h, acc, error, field]) => window.__listeners['AzuraCompass:heading']({heading: h, accuracy: acc, error, field}), [h, acc, error, field]);
+      const rot = () => page.evaluate(() => { const el = document.getElementById('compass'); const m = /rotate\((-?\d+)deg\)/.exec(el.firstElementChild.style.transform || ''); return {hidden: el.hidden, weak: el.classList.contains('weak'), deg: m ? +m[1] : null, lab: el.querySelector('.cerr').textContent}; });
       const cs = await callsOf('AzuraCompass', 'start');
       ok(cs.length === 1 && typeof cs[0].options.lat === 'number' && typeof cs[0].options.lon === 'number' && (await page.evaluate(() => typeof window.__listeners['AzuraCompass:heading'])) === 'function', `첫 위치에서 나침반을 한 번만 켬(편각 계산용 좌표 전달) ${JSON.stringify(cs.map(c => c.options))}`);
       ok((await rot()).hidden === true, '방향 값이 오기 전에는 화살표 숨김');
       const P = {lat: hole1.lat - 0.002, lon: hole1.lon};                       // 1번홀 그린의 정남쪽 220 m → 그린 방위 0도(북)
       await pushLoc((await watcherIds())[0], P); await sleep(300);
       await head(0); let r = await rot();
-      ok(r.hidden === false && r.deg === 0 && !r.weak, `폰이 북쪽, 그린도 북쪽 → 화살표 위(0도) ${JSON.stringify(r)}`);
+      ok(r.hidden === false && r.deg === 0 && !r.weak && r.lab === '±8°', `폰이 북쪽, 그린도 북쪽 → 화살표 위(0도) ${JSON.stringify(r)}`);
       await head(90); r = await rot();
       ok(r.deg === 270, `폰을 동쪽으로 돌리면 화살표는 왼쪽(270도) ${JSON.stringify(r)}`);
       await head(350); r = await rot();
@@ -449,6 +449,13 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       ok(r.weak === true, '센서 정확도가 낮으면 회색 점선');
       await page.locator('#compass').click(); await sleep(150);
       ok(/8자/.test(await text('#toast')), '화살표를 누르면 보정 안내');
+      await head(0, 3, 35); r = await rot();
+      ok(r.weak === true && r.lab === '±35°', `폰이 추정한 오차가 20도를 넘으면 회색 점선과 ±숫자 ${JSON.stringify(r)}`);
+      await head(0, 3, 8, 1.45); r = await rot();
+      await page.locator('#compass').click(); await sleep(150);
+      ok(r.weak === true && r.lab === '쇠붙이' && /쇠붙이/.test(await text('#toast')), `자기장 세기가 정상에서 20% 넘게 벗어나면 쇠붙이 경고 ${JSON.stringify(r)}`);
+      await head(0, 3, -1, -1); r = await rot();
+      ok(!r.weak && r.lab === '', '오차와 자기장 값을 못 받는 폰에서는 예전처럼 화살표만');
       await head(0, 3); await pushLoc((await watcherIds())[0], {lat: hole1.lat - 0.00005, lon: hole1.lon}); await sleep(300);
       ok((await rot()).hidden === true, '그린 10 m 안에서는 숨김');
       await pushLoc((await watcherIds())[0], P); await sleep(300); await head(0);

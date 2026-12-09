@@ -231,7 +231,7 @@
   };
 
   /* ---------- 그린 방향 화살표 (안드로이드) ----------
-     compass.start(pos, cb): 그 자리의 편각으로 보정한 방향을 cb({heading 0~360, accuracy -1~3})로 계속 보낸다.
+     compass.start(pos, cb): 그 자리의 편각으로 보정한 방향을 cb({heading 0~360, accuracy -1~3, error 추정 오차(도), field 자기장 세기 비율})로 계속 보낸다.
      앱이 뒤로 가면 플러그인이 센서를 끄고 돌아오면 다시 켠다. 센서가 없으면 조용히 아무것도 하지 않는다. */
   let compassOn = false;
   const compass = {

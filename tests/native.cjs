@@ -53,7 +53,7 @@ function fakeBridge(cfg) {
       H('App', {addListener: 'callback', removeListener: 'promise', minimizeApp: 'promise', exitApp: 'promise'}),
       H('KeepAwake', {keepAwake: 'promise', allowSleep: 'promise'}),
       H('LocalNotifications', {checkPermissions: 'promise', requestPermissions: 'promise', createChannel: 'promise', schedule: 'promise', cancel: 'promise'}),
-      H('AzuraLock', {setShowWhenLocked: 'promise'}),
+      H('AzuraLock', {setShowWhenLocked: 'promise', setBrightness: 'promise'}),
       H('AzuraVoice', {speak: 'promise', status: 'promise', openAppSettings: 'promise'}),
       H('AzuraCompass', {start: 'promise', stop: 'promise', addListener: 'callback', removeListener: 'promise'})],
     nativePromise(plugin, method, options) {
@@ -290,61 +290,36 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       `App pause 뒤 미러 파일 = localStorage 값 (미러 쓰기 ${mwA.length}회)`);
     ok(A.logCount('AzuraNative ready android') === 1 && A.logs.filter(m => m.text.startsWith('AzuraNative first fix')).length === 1, '콘솔 표식은 끝까지 각 1회');
 
-    // 12) 잠금화면: 시작 때 setShowWhenLocked(true) 기본, 거리 알림 스위치 → 라운드 없이도 bg 워처 + 고정 알림(바뀔 때만·1초 1회), 끄면 원복
+    // 12) 잠금화면: 시작 때 setShowWhenLocked(true) 기본, 메뉴에서 끄고 켬. 잠금화면 거리 알림은 없앴다(메뉴에 없고 알림도 올리지 않음)
     {
       const lk0 = await callsOf('AzuraLock', 'setShowWhenLocked');
       ok(lk0.length >= 1 && lk0[0].options.on === true, `시작 때 AzuraLock.setShowWhenLocked({on:true}) 기본 ${JSON.stringify(lk0.map(c => c.options))}`);
-      ok((await count('LocalNotifications', 'schedule')) === 0, '거리 알림을 켜기 전에는 알림 schedule 없음');
-      const a0 = await count('BackgroundGeolocation', 'addWatcher');
-      const wBefore = (await watcherIds()).join();
-      const roundsBefore = await page.evaluate(() => window.__azura.state.rounds.length);
       await page.locator('#menuBtn').click(); await sleep(200);
-      ok(/잠금화면 거리 알림: 끔/.test(await text('#modal')) && /잠금 해제 없이 앱 표시: 켬/.test(await text('#modal')), '안드로이드 메뉴에 잠금화면 항목 둘(알림 끔, 앱 표시 켬)');
-      await page.getByRole('button', {name: /잠금화면 거리 알림/}).click(); await sleep(400);
-      ok(await page.evaluate(() => getComputedStyle(document.getElementById('measureBtn')).display !== 'none'), '거리 알림을 켜도 화면은 그대로');
-      const ws = await callsOf('BackgroundGeolocation', 'addWatcher');
-      const wS = ws[ws.length - 1];
-      ok(ws.length === a0 + 1 && !!wS.options.backgroundMessage && (await watcherIds()).join() === wS.id && (await watcherIds()).join() !== wBefore, `라운드 없이도 backgroundMessage 있는 워처로 교체, 활성 워처 1개 (${(await watcherIds()).join()})`);
-      await pushLoc(wS.id, TEE);
-      await waitFor(async () => { const s = await callsOf('LocalNotifications', 'schedule'); const n = s.length ? s[s.length - 1].options.notifications[0] : null; return n && n.title === `1번홀 그린 ${await num('#distblock .num')} m` ? n : null; }, 2500);
-      const ch = await callsOf('LocalNotifications', 'createChannel');
-      ok(ch.length === 1 && ch[0].options.id === 'azura-distance' && ch[0].options.importance === 2 && ch[0].options.vibration === false, `알림 채널 1회 생성(azura-distance, 소리·진동 없음) ${JSON.stringify(ch.map(c => c.options))}`);
-      let sc = await callsOf('LocalNotifications', 'schedule');
-      const n0 = sc.length ? sc[sc.length - 1].options.notifications[0] : null;
-      const dShown = await num('#distblock .num');
-      ok(!!n0 && n0.id === 7001 && n0.ongoing === true && n0.autoCancel === false && n0.silent === true && n0.channelId === 'azura-distance' && n0.smallIcon === 'ic_notification', `고정 알림 schedule: id 7001, ongoing, 소리 없음, ic_notification ${n0 ? JSON.stringify(n0) : ''}`);
-      ok(!!n0 && n0.title === `1번홀 그린 ${dShown} m` && /GPS ±4 m/.test(n0.body), `알림 제목 '1번홀 그린 ${dShown} m', 본문에 GPS ±4 m (${n0 && n0.title} / ${n0 && n0.body})`);
-      const sc1 = sc.length;
-      await sleep(1200);
-      ok((await count('LocalNotifications', 'schedule')) === sc1, '거리가 안 바뀌면 알림을 다시 올리지 않음');
-      await pushLoc(wS.id, {lat: TEE.lat + 0.0005, lon: TEE.lon}); await sleep(1600);
-      sc = await callsOf('LocalNotifications', 'schedule');
-      const n1 = sc[sc.length - 1].options.notifications[0];
-      ok(sc.length === sc1 + 1 && n1.title !== n0.title && n1.title === `1번홀 그린 ${await num('#distblock .num')} m`, `위치가 바뀌면 알림 제목 갱신 (${n1.title})`);
-      const scBurst = sc.length;
-      await pushLoc(wS.id, {lat: TEE.lat + 0.0006, lon: TEE.lon}); await sleep(100); await pushLoc(wS.id, {lat: TEE.lat + 0.0007, lon: TEE.lon}); await sleep(100); await pushLoc(wS.id, {lat: TEE.lat + 0.0008, lon: TEE.lon}); await sleep(1600);
-      ok((await count('LocalNotifications', 'schedule')) <= scBurst + 2, `연속 위치 3개는 1초에 한 번만 알림 갱신 (추가 ${(await count('LocalNotifications', 'schedule')) - scBurst}회)`);
-      await page.locator('#nextHole').click(); await sleep(300);
-      sc = await callsOf('LocalNotifications', 'schedule');
-      ok(sc[sc.length - 1].options.notifications[0].title.startsWith('2번홀'), `▶로 홀을 넘기면 알림도 바로 2번홀 (${sc[sc.length - 1].options.notifications[0].title})`);
-      await page.locator('#prevHole').click(); await sleep(200);
-      ok((await page.evaluate(() => window.__azura.state.rounds.length)) === roundsBefore, '알림만 켠 상태에서는 라운드가 생기지 않음');
-      // 잠금 해제 없이 앱 표시 끔/켬
-      await page.locator('#menuBtn').click(); await page.getByRole('button', {name: /잠금 해제 없이 앱 표시/}).click(); await sleep(200);
+      ok(!/거리 알림/.test(await text('#modal')) && /잠금 해제 없이 앱 표시: 켬/.test(await text('#modal')), '안드로이드 메뉴: 잠금화면 거리 알림 항목 없음, 앱 표시 켬');
+      await page.getByRole('button', {name: /잠금 해제 없이 앱 표시/}).click(); await sleep(200);
       let lk = await callsOf('AzuraLock', 'setShowWhenLocked');
       ok(lk[lk.length - 1].options.on === false && (await page.evaluate(() => window.__azura.state.settings.lockShow)) === false, '앱 표시 끔 → setShowWhenLocked(false), 설정 저장');
       await page.locator('#menuBtn').click(); await page.getByRole('button', {name: /잠금 해제 없이 앱 표시/}).click(); await sleep(200);
       lk = await callsOf('AzuraLock', 'setShowWhenLocked');
       ok(lk[lk.length - 1].options.on === true, '다시 켬 → setShowWhenLocked(true)');
-      // 거리 알림 끔
-      await page.locator('#menuBtn').click(); await page.getByRole('button', {name: /잠금화면 거리 알림/}).click(); await sleep(400);
-      const cn = await callsOf('LocalNotifications', 'cancel');
-      const wE = await callsOf('BackgroundGeolocation', 'addWatcher');
-      ok(cn.length === 1 && cn[0].options.notifications[0].id === 7001, '거리 알림 끔 → 알림 cancel(7001)');
-      ok(!('backgroundMessage' in wE[wE.length - 1].options) && (await watcherIds()).length === 1, '끄면 라운드 없음 → fg 워처로 돌아감, 활성 워처 1개');
-      const scEnd = await count('LocalNotifications', 'schedule');
       await pushLoc((await watcherIds())[0], TEE); await sleep(1200);
-      ok((await count('LocalNotifications', 'schedule')) === scEnd, '끈 뒤에는 위치가 와도 알림을 올리지 않음');
+      ok((await count('LocalNotifications', 'schedule')) === 0 && (await count('LocalNotifications', 'createChannel')) === 0, '위치가 와도 거리 알림을 올리지 않음');
+      // 절전 화면: 화면 켜두기를 켜고 손대지 않으면 검은 화면 + 밝기 최소, 한 번 누르면 잠깐 밝게, 뒤로 가기는 막힘, 풀면 밝기 원복
+      await page.evaluate(() => { const A = window.__azura; A.state.settings.keepAwake = true; A.SLEEP.idleMs = 600; A.SLEEP.peekMs = 700; });
+      await sleep(1500);
+      let br = await callsOf('AzuraLock', 'setBrightness');
+      ok((await page.evaluate(() => window.__azura.sleeping && !document.getElementById('sleep').hidden)) && br.length >= 1 && br[br.length - 1].options.value === 0.01, `손대지 않으면 절전 화면, 밝기 0.01 ${JSON.stringify(br.map(c => c.options.value))}`);
+      await page.evaluate(() => document.getElementById('sleep').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: 100, clientY: 100})));
+      await sleep(300); br = await callsOf('AzuraLock', 'setBrightness');
+      ok(br[br.length - 1].options.value === -1 && (await page.evaluate(() => window.__azura.sleeping && document.getElementById('sleep').classList.contains('peek'))), '한 번 누르면 잠긴 채로 잠깐 원래 밝기');
+      await sleep(1300); br = await callsOf('AzuraLock', 'setBrightness');
+      ok(br[br.length - 1].options.value === 0.01, '잠시 뒤 다시 어두워짐');
+      const minB = await count('App', 'minimizeApp');
+      await page.evaluate(() => window.__listeners['App:backButton']({canGoBack: false})); await sleep(200);
+      ok((await page.evaluate(() => window.__azura.sleeping)) && (await count('App', 'minimizeApp')) === minB, '절전 화면에서는 뒤로 가기가 먹지 않음');
+      await page.evaluate(() => { const A = window.__azura; A.SLEEP.idleMs = 20000; A.SLEEP.peekMs = 8000; A.state.settings.keepAwake = false; A.setSleep(false); });
+      await sleep(700); br = await callsOf('AzuraLock', 'setBrightness');
+      ok(!(await page.evaluate(() => window.__azura.sleeping)) && br[br.length - 1].options.value === -1, '풀면 밝기 원복');
     }
 
     // 12b) 자동 홀 넘김이 켜져 있고 코스 안(1.5 km)이면 측정·알림이 없어도 bg 워처, 끄면 fg

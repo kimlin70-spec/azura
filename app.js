@@ -68,7 +68,7 @@ function defaultState(){
   return {
     schema: 1,
     settings: {
-      units: 'm', keepAwake: false, lockShow: true, lockNotice: false, autoHole: true, voice: false, clubs: CLUBS_DEFAULT.slice(), testPos: null,
+      units: 'm', keepAwake: false, lockShow: true, autoHole: true, voice: false, clubs: CLUBS_DEFAULT.slice(), testPos: null,
       practice: false, courseAlt: null,      // 연습 코스를 쓰는 동안 courseAlt에 실제 코스를 넣어 둔다(끄면 서로 바꾼다)
       course: { name: 'Azura Golf Resort', holes: Array.from({length: 18}, (_, i) => defaultHole(i)) }
     },
@@ -155,6 +155,7 @@ function onFix(p){
   const f = {lat: p.coords.latitude, lon: p.coords.longitude, acc: (a == null || a < 0 ? 99 : a), t};
   f.ok = now - t <= FRESH_MS && f.acc <= ACC_SHOW;
   if (f.ok) { lastFix = f; held = null; holdFrom = now; } else held = f;
+  diagFix(now, f);
   const near = distM(f, courseCenter()) <= (onCourse ? 1800 : 1500);    // 경계에서 워처가 켜졌다 꺼졌다 하지 않게 여유를 둔다
   if (near || f.ok) onCourse = near;                                    // 부정확한 위치 하나로 "코스 밖"이 되어 GPS가 꺼지지 않게 한다
   const m = state.ui.mark; if (m && !(now - new Date(m.t) < LONG_MS)) endMeasure();   // 끝내지 않고 둔 기준점은 3시간 뒤 버린다
@@ -162,7 +163,7 @@ function onFix(p){
   syncGeoMode();
   renderGps();
 }
-/* 화면이 꺼져도 GPS를 유지할 조건(앱 전용): 잠금화면 거리 알림을 켰거나,
+/* 화면이 꺼져도 GPS를 유지할 조건(앱 전용):
    측정 중이거나 자동 홀 넘김·음성 안내가 켜진 채 코스 안(1.5 km)에 있으면서 화면이 켜져 있거나 꺼진 지 90분이 안 됐을 때.
    조건이 바뀌면 워처를 바꾼다. 위치가 안 들어와도 꺼지도록 0.5초 타이머에서도 확인한다. */
 const LONG_MS = 3 * 3600000;      // 이만큼 지난 기준점은 버리고, 홀이 이만큼 그대로였으면 새 라운드로 본다
@@ -170,7 +171,7 @@ let bgMode = false, onCourse = false, lastActive = Date.now();
 function wantBg(){
   const st = state.settings;
   const recent = document.visibilityState === 'visible' || Date.now() - lastActive < 90 * 60000;
-  return !!(st.lockNotice || (recent && (state.ui.mark || ((st.autoHole || st.voice) && onCourse))));
+  return !!(recent && (state.ui.mark || ((st.autoHole || st.voice) && onCourse)));
 }
 function syncGeoMode(){ if (!nativeApp() || state.settings.testPos) return; if (wantBg() !== bgMode) startGeo(); }
 function courseCenter(){
@@ -191,7 +192,7 @@ function needFix(){
   toast(b && b.acc > ACC_SHOW && Date.now() - b.t <= FRESH_MS ? `GPS 정확도 ±${Math.round(b.acc)} m. 더 좋아질 때까지 기다리세요` : 'GPS 위치가 아직 없습니다. 잠시 기다리세요');
   return null;
 }
-document.addEventListener('visibilitychange', () => { lastActive = Date.now(); if (document.visibilityState === 'visible') { startGeo(); requestWake(); } renderGps(); });
+document.addEventListener('visibilitychange', () => { lastActive = Date.now(); saveDiag(); if (document.visibilityState === 'visible') { startGeo(); requestWake(); } renderGps(); });
 
 let wakeLock = null;
 async function requestWake(){
@@ -239,9 +240,9 @@ function startMeasure(){
   if (f.acc > 15) { toast(`GPS 정확도 ±${Math.round(f.acc)} m. 더 좋아질 때까지 기다리세요`); return; }
   const h = state.ui.hole; const c = holeCenter(h);
   state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: new Date().toISOString(), hole: h, dtg: c ? r1(distM(f, c)) : null};
-  save(); vibrate([40]); lastNoticeAt = 0; syncGeoMode(); renderPlay();
+  save(); vibrate([40]); syncGeoMode(); renderPlay();
 }
-function endMeasure(){ state.ui.mark = null; save(); lastNoticeAt = 0; syncGeoMode(); renderPlay(); }
+function endMeasure(){ state.ui.mark = null; save(); syncGeoMode(); renderPlay(); }
 function saveMeasure(){
   const m = state.ui.mark; if (!m) return;
   const f = needFix(); if (!f) return;
@@ -254,7 +255,7 @@ function saveMeasure(){
     round.events.push(ev);
     const h = state.ui.hole; const hc = holeCenter(h);
     state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: ev.t, hole: h, dtg: hc ? r1(distM(f, hc)) : null};   // 공 자리가 다음 기준점
-    save(); vibrate([40]); lastNoticeAt = 0; renderPlay();
+    save(); vibrate([40]); renderPlay();
     toast(`저장: ${club || '클럽 없음'} ${fmtDist(d)}`, {label: '되돌리기', fn: () => {
       round.events = round.events.filter(x => x.id !== ev.id); state.ui.mark = m; save(); renderPlay();
     }});
@@ -308,10 +309,10 @@ function autoHoleCheck(f){
 }
 function advanceHole(){
   const from = state.ui.hole; const hadMark = state.ui.mark; const hadSince = state.ui.holeSince;
-  state.ui.hole = from % 18 + 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); lastNoticeAt = 0; vibrate([60, 80, 60]); renderPlay();
-  toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.mark = hadMark; state.ui.holeSince = hadSince; save(); autoReset(); auto.blocked = true; lastNoticeAt = 0; renderPlay(); }});
+  state.ui.hole = from % 18 + 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); vibrate([60, 80, 60]); renderPlay();
+  toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.mark = hadMark; state.ui.holeSince = hadSince; save(); autoReset(); auto.blocked = true; renderPlay(); }});
 }
-function setHole(no){ state.ui.hole = no; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); lastNoticeAt = 0; syncGeoMode(); renderPlay(); }
+function setHole(no){ state.ui.hole = no; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); syncGeoMode(); renderPlay(); }
 /* 홀이 3시간 넘게 그대로였으면 새 라운드로 본다. 그때 1번이나 10번 티에 서 있으면 그 홀로 맞춘다.
    홀이 된 시각은 그대로 둬서, 첫 홀을 넘기기 전까지는 다른 쪽 티로 옮겨 서면 다시 맞춘다(지나가다 잘못 맞춘 것을 스스로 고침). */
 function startTeeCheck(f){
@@ -380,7 +381,7 @@ function setPractice(on){
   const st = state.settings; if (!!st.practice === !!on) return;
   const other = st.courseAlt || (on ? emptyCourse() : defaultState().settings.course);
   st.courseAlt = st.course; st.course = other; st.practice = !!on;
-  state.ui.hole = 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); voiceReset(); lastNoticeAt = 0; renderPlay();
+  state.ui.hole = 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); voiceReset(); renderPlay();
   toast(on ? '연습 코스로 바꿨습니다. 실제 코스 좌표는 그대로 보관됩니다' : '실제 코스로 돌아왔습니다');
 }
 
@@ -706,7 +707,7 @@ async function exportFile(name, text, mime){
 }
 function exportRoundCsv(r){ exportFile(`azura_round_${fmtDate(new Date(r.startedAt))}.csv`, csvText([r]), 'text/csv;charset=utf-8'); }
 function exportAllCsv(){ const rs = state.rounds.slice().sort((a, b) => a.startedAt.localeCompare(b.startedAt)); exportFile(`azura_all_shots_${today()}.csv`, csvText(rs), 'text/csv;charset=utf-8'); }
-function backupJson(){ return JSON.stringify({app: 'azura-gps', schema: 1, exportedAt: new Date().toISOString(), settings: state.settings, rounds: state.rounds}, null, 1); }
+function backupJson(){ return JSON.stringify({app: 'azura-gps', schema: 1, exportedAt: new Date().toISOString(), settings: state.settings, rounds: state.rounds, diag}, null, 1); }
 function exportBackup(){ exportFile(`azura_backup_${today()}.json`, backupJson(), 'application/json'); }
 function importData(data, mode){
   if (!data || data.app !== 'azura-gps' || !Array.isArray(data.rounds)) return null;
@@ -744,37 +745,90 @@ function nav(screen){
 }
 /* 잠금화면 (안드로이드 APK 전용. 웹앱·아이폰에서는 아무 일도 하지 않는다)
    - lockShow: 앱을 켠 채 화면을 끈 뒤 전원 버튼을 누르면 잠금 해제 없이 평소 화면이 그대로 뜬다. 기본 켬.
-   - lockNotice: 잠금화면·알림창에 "N번홀 그린 d m" 고정 알림. 켜 두면 라운드가 없어도 화면이 꺼진 채 GPS를 유지한다. */
+   (잠금화면 거리 알림은 2026-12-09에 없앴다. 예전에 켜 둔 폰에는 알림이 남아 있을 수 있어 시작할 때 한 번 지운다.) */
 function applyLockShow(){ const n = nativeApp(); if (n && n.lockScreen) n.lockScreen(!!state.settings.lockShow); }
-function setLockNotice(on){
-  state.settings.lockNotice = !!on; save();
-  const n = nativeApp();
-  if (n) { if (!on && n.distanceNotice) n.distanceNotice(null); lastNotice = ''; lastNoticeAt = 0; startGeo(); }
-  renderPlay();
-  toast(on ? '잠금화면 거리 알림: 켬' : '잠금화면 거리 알림: 끔');
+/* ---------- 절전 화면과 터치 잠금 ----------
+   '화면 켜두기'를 켠 채 플레이 화면에서 20초 동안 손대지 않으면 검은 화면에 홀 번호와 거리만 남긴다(검은 픽셀은 전기를 거의 안 쓴다).
+   이때는 모든 터치를 막고(주머니 속 오작동 방지), 아래 손잡이를 오른쪽 끝까지 밀어야 풀린다. APK에서는 밝기도 최소로 내린다.
+   햇빛 아래에서 최소 밝기는 안 보이므로, 화면을 한 번 건드리면 8초 동안만 원래 밝기와 흰 글씨로 보여 준다(잠금은 그대로).
+   위치 수신, 음성 안내, 자동 홀 넘김은 평소와 똑같이 돈다. */
+const SLEEP = {idleMs: 20000, peekMs: 8000};
+let sleeping = false, peekUntil = 0, sleepDim = null;
+function sleepWanted(){
+  return !!state.settings.keepAwake && document.visibilityState === 'visible' && $('#s-play').classList.contains('active') && !mapOpen && !$('#modal').classList.contains('show') && Date.now() - lastActive >= SLEEP.idleMs;
 }
-let lastNotice = '', lastNoticeAt = 0;
-function updateNotice(){
-  const n = nativeApp(); if (!n || !n.distanceNotice) return;
-  if (!state.settings.lockNotice) return;
-  const h = state.ui.hole; const H = hole(h); const f = lastFix; const fresh = fixAge() <= 6000;
-  let title, body;
-  if (!H.center) { title = `${h}번홀 · 그린 좌표 없음`; body = '설정에서 좌표를 넣으세요'; }
-  else if (!f) { title = `${h}번홀 · GPS 대기 중`; body = geoError || '위치를 찾는 중입니다'; }
-  else {
-    const d = fmtNum(distM(f, H.center)); const parts = [];
-    if (state.ui.mark) parts.push(`기준점에서 ${fmtNum(distM(state.ui.mark, f))} ${unitLabel()}`);
-    else if (H.tee) parts.push(`티에서 ${fmtNum(distM(H.tee, f))} ${unitLabel()}`);
-    if (H.front) parts.push(`앞 ${fmtNum(distM(f, H.front))}`);
-    if (H.back) parts.push(`뒤 ${fmtNum(distM(f, H.back))}`);
-    parts.push(`GPS ±${Math.round(f.acc)} m`);
-    if (!fresh) parts.push(`${Math.round(fixAge() / 1000)}초 전 값`);
-    title = `${h}번홀 그린 ${d} ${unitLabel()}`; body = parts.join(' · ');
+function setSleep(on){
+  sleeping = !!on; $('#sleep').hidden = !sleeping; peekUntil = 0;
+  if (!sleeping) { lastActive = Date.now(); const k = $('#sleep .sl-knob'); if (k) k.style.transform = ''; }
+  renderSleep();
+}
+function renderSleep(){
+  if (!sleeping) { if (sleepWanted()) setSleep(true); else if (sleepDim) { sleepDim = false; const n = nativeApp(); if (n && n.dim) n.dim(false); } return; }
+  const el = $('#sleep'), dim = Date.now() >= peekUntil;
+  if (dim !== sleepDim) { sleepDim = dim; const n = nativeApp(); if (n && n.dim) n.dim(dim); }
+  el.classList.toggle('peek', !dim);
+  const h = state.ui.hole, H = hole(h), f = freshFix(), c = H.center;
+  const parts = [];
+  if (f && c) { if (H.front) parts.push(`앞 ${fmtNum(distM(f, H.front))}`); if (H.back) parts.push(`뒤 ${fmtNum(distM(f, H.back))}`); parts.push(`±${Math.round(f.acc)} m`); }
+  else parts.push(c ? '위치를 기다리는 중' : '그린 좌표 없음');
+  const shift = (Math.floor(Date.now() / 60000) % 5 - 2) * 8;        // 같은 자리에 오래 떠 있지 않게 1분마다 조금씩 옮긴다
+  setHtml(el.querySelector('.sl-in'), `<div class="sl-hole">${state.settings.practice ? '연습 ' : ''}${h}번홀</div><div class="sl-num">${f && c ? fmtNum(distM(f, c)) : '—'}<span>${unitLabel()}</span></div><div class="sl-sub">${parts.join(' · ')}</div>`);
+  el.querySelector('.sl-in').style.transform = `translateY(${shift}px)`;
+}
+function initSleep(){
+  const el = $('#sleep'), track = el.querySelector('.sl-track'), knob = el.querySelector('.sl-knob'); let x0 = null;
+  const room = () => Math.max(40, track.clientWidth - knob.clientWidth - 8);
+  el.addEventListener('pointerdown', e => { e.preventDefault(); peekUntil = Date.now() + SLEEP.peekMs; renderSleep(); });
+  for (const t of ['click', 'touchstart', 'touchmove']) el.addEventListener(t, e => { e.preventDefault(); e.stopPropagation(); }, {passive: false});
+  knob.addEventListener('pointerdown', e => { x0 = e.clientX; try { knob.setPointerCapture(e.pointerId); } catch (err) { /* 무시 */ } });
+  knob.addEventListener('pointermove', e => { if (x0 == null) return; const d = Math.min(room(), Math.max(0, e.clientX - x0)); knob.style.transform = `translateX(${d}px)`; peekUntil = Date.now() + SLEEP.peekMs; });
+  const up = e => { if (x0 == null) return; const d = e.clientX - x0; x0 = null; if (e.type === 'pointerup' && d >= room() * 0.8) setSleep(false); else knob.style.transform = ''; };
+  knob.addEventListener('pointerup', up); knob.addEventListener('pointercancel', up);
+}
+
+/* ---------- 진단 기록 ----------
+   위치가 끊기지 않고 들어오는지 숫자로 확인하기 위한 기록. 날짜별로, 화면 상태(v 화면 켬, s 절전 화면, h 화면 끔)별로
+   위치 개수, 부정확한 위치(±15 m 초과) 개수, 가장 길게 끊긴 시간, 15초 넘게 끊긴 횟수와 그 시각, 앱 화면 쪽이 멈췄던 가장 긴 시간을 남긴다.
+   화면이 꺼졌고 앱이 GPS를 유지하려던 때가 아니면(코스 밖 등) 세지 않는다. 1시간 넘는 공백은 쉬는 시간으로 보고 뺀다. 최근 5일치만 둔다. */
+const DIAG_KEY = 'azura.diag.v1', DIAG = {gapS: 15, breakS: 3600, days: 5, list: 80, lateS: 3};
+let diag = (() => { try { const d = JSON.parse(localStorage.getItem(DIAG_KEY)); return d && typeof d === 'object' ? d : {}; } catch (e) { return {}; } })();
+let diagPrev = null, diagTick = null, diagSaved = 0;
+const diagMode = () => document.visibilityState === 'hidden' ? 'h' : sleeping ? 's' : 'v';
+const diagKeep = m => m !== 'h' || bgMode;                 // 화면이 꺼졌을 때는 앱이 GPS를 유지하려던 때만 센다
+const pad2 = n => String(n).padStart(2, '0');
+function diagDay(now){
+  const t = new Date(now), k = `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
+  if (!diag[k]) { diag[k] = {list: []}; for (const m of 'vsh') diag[k][m] = {s: 0, n: 0, bad: 0, max: 0, gaps: 0, late: 0}; Object.keys(diag).sort().slice(0, -DIAG.days).forEach(x => { delete diag[x]; }); }
+  return diag[k];
+}
+function saveDiag(){ diagSaved = Date.now(); try { localStorage.setItem(DIAG_KEY, JSON.stringify(diag)); } catch (e) { /* 무시 */ } }
+function diagFix(now, f){
+  const d = diagDay(now), p = diagPrev, m = diagMode();
+  if (p && p.keep) {
+    const dt = (now - p.t) / 1000;
+    if (dt >= 0 && dt < DIAG.breakS) {
+      const b = d[p.m]; b.s += dt; if (dt > b.max) b.max = Math.round(dt);
+      if (dt >= DIAG.gapS) { b.gaps++; const t = new Date(p.t); d.list.push({t: `${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`, s: Math.round(dt), m: p.m}); if (d.list.length > DIAG.list) d.list.sort((x, y) => y.s - x.s).length = DIAG.list; }
+    }
   }
-  const key = title + '|' + body; const now = Date.now();
-  if (key === lastNotice || now - lastNoticeAt < 1000) return;   // 1초에 한 번, 바뀔 때만
-  lastNotice = key; lastNoticeAt = now;
-  n.distanceNotice({title, body, hole: h});
+  d[m].n++; if (f.acc > AUTO.accMax) d[m].bad++;
+  diagPrev = {t: now, m, keep: diagKeep(m)};
+  if (now - diagSaved > 30000) saveDiag();
+}
+function diagTimer(){                                         // 0.5초 타이머가 늦게 돌면 앱 화면 쪽이 멈췄던 것이다
+  const now = Date.now(), p = diagTick, m = diagMode();
+  if (p && p.keep && diagPrev && now - diagPrev.t < DIAG.breakS * 1000) { const late = (now - p.t) / 1000; if (late >= DIAG.lateS && late < DIAG.breakS) { const b = diagDay(now)[p.m]; if (late > b.late) b.late = Math.round(late); } }
+  diagTick = {t: now, m, keep: diagKeep(m)};
+}
+function diagText(){
+  const dur = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`; }, NAME = {v: '화면 켬', s: '절전 화면', h: '화면 끔'};
+  const days = Object.keys(diag).sort().reverse(); if (!days.length) return '아직 기록이 없습니다.';
+  return days.map(k => {
+    const d = diag[k], rows = [];
+    for (const m of 'vsh') { const b = d[m]; if (!b || !b.n) continue; rows.push(`${NAME[m]} ${dur(b.s)}: 위치 ${b.n}개(±15 m 넘음 ${b.bad}개), 가장 길게 끊김 ${b.max}초, 15초 넘게 끊김 ${b.gaps}번, 앱 멈춤 최대 ${b.late}초`); }
+    const worst = (d.list || []).slice().sort((x, y) => y.s - x.s).slice(0, 8).map(g => `${g.t} ${NAME[g.m]} ${g.s}초`);
+    return `${k}\n${rows.join('\n') || '위치 기록 없음'}${worst.length ? `\n길게 끊긴 때: ${worst.join(', ')}` : ''}`;
+  }).join('\n\n');
 }
 function renderPlay(){
   const h = state.ui.hole; const H = hole(h);
@@ -824,14 +878,13 @@ function renderGps(){
     if (geoError) txt += ` · ${geoError}`;
   }
   $('#gpsText').textContent = txt;
-  renderMark(f, fresh); renderCompass(); renderHoleMap(); updateNotice();
+  renderMark(f, fresh); renderCompass(); renderHoleMap(); renderSleep();
   const gs = $('#gpsSet'); if (gs) { gs.className = 'gps ' + cls; $('#gpsSetText').textContent = txt; }
 }
 function openMenu(){
   ask({title: '메뉴', buttons: [
     {label: `자동 홀 넘김: ${state.settings.autoHole ? '켬' : '끔'}`, value: 'auto'},
     ...(nativeApp() && nativeApp().lockScreen ? [
-      {label: `잠금화면 거리 알림: ${state.settings.lockNotice ? '켬' : '끔'}`, value: 'notice'},
       {label: `잠금 해제 없이 앱 표시: ${state.settings.lockShow ? '켬' : '끔'}`, value: 'lockshow'}] : []),
     ...(speaker() ? [
       {label: `음성 안내: ${state.settings.voice ? '켬' : '끔'}`, value: 'voice'},
@@ -846,7 +899,6 @@ function openMenu(){
       case 'green': recordGreenPoint(); break;
       case 'voice': setVoice(!state.settings.voice); break;
       case 'voicetest': testVoice(); break;
-      case 'notice': setLockNotice(!state.settings.lockNotice); break;
       case 'lockshow': state.settings.lockShow = !state.settings.lockShow; save(); applyLockShow(); toast(state.settings.lockShow ? '전원 버튼만 누르면 잠금 해제 없이 앱이 보입니다' : '잠금화면이 먼저 뜹니다'); break;
       case 'wake': state.settings.keepAwake = !state.settings.keepAwake; save(); if (state.settings.keepAwake) requestWake(); else releaseWake(); toast(`화면 켜두기 ${state.settings.keepAwake ? '켬' : '끔'}`); break;
       case 'rounds': nav('rounds'); break;
@@ -924,7 +976,7 @@ function renderSettings(){
   });
 
   // 표시
-  const us = el('div', 'section', `<h2>표시</h2><div class="switch"><span>거리 단위</span><button id="unitsBtn"></button></div><div class="switch"><span>자동 홀 넘김<br><span class="hint">다음 홀 티에 도착하거나 그린을 떠나면 다음 홀로 넘깁니다.</span></span><button id="autoBtn"></button></div><div class="switch"><span>화면 켜두기<br><span class="hint">앱이 열려 있는 동안 화면이 꺼지지 않음. 주머니에 넣을 땐 전원 버튼으로 끄세요.</span></span><button id="awakeBtn"></button></div>`);
+  const us = el('div', 'section', `<h2>표시</h2><div class="switch"><span>거리 단위</span><button id="unitsBtn"></button></div><div class="switch"><span>자동 홀 넘김<br><span class="hint">다음 홀 티에 도착하거나 그린을 떠나면 다음 홀로 넘깁니다.</span></span><button id="autoBtn"></button></div><div class="switch"><span>화면 켜두기<br><span class="hint">앱이 열려 있는 동안 화면이 꺼지지 않습니다. 20초 동안 손대지 않으면 검은 절전 화면(홀과 거리만)으로 바뀌고 터치가 잠깁니다. 아래 손잡이를 오른쪽으로 밀면 풀립니다.</span></span><button id="awakeBtn"></button></div>`);
   body.appendChild(us);
   const ub = us.querySelector('#unitsBtn'), ab = us.querySelector('#awakeBtn'), hb = us.querySelector('#autoBtn');
   const paint = () => { ub.textContent = s.units === 'yd' ? '야드' : '미터'; ab.textContent = s.keepAwake ? '켬' : '끔'; hb.textContent = s.autoHole ? '켬' : '끔'; };
@@ -932,6 +984,11 @@ function renderSettings(){
   ub.onclick = () => { s.units = s.units === 'm' ? 'yd' : 'm'; save(); paint(); };
   ab.onclick = () => { s.keepAwake = !s.keepAwake; save(); paint(); if (s.keepAwake) requestWake(); else releaseWake(); };
   paint();
+
+  // 진단 기록
+  const dg = el('div', 'section', `<h2>진단 기록</h2><div class="hint">위치가 끊기지 않고 들어왔는지 화면 상태별로 보여 줍니다. 화면을 끈 날과 켜 둔 날을 비교해 보세요. 백업(JSON)에도 같이 들어갑니다.</div><pre id="diagText" style="white-space:pre-wrap;font:inherit;font-size:14px;margin:8px 0"></pre><div class="row"><button id="diagClear">기록 지우기</button></div>`);
+  body.appendChild(dg); dg.querySelector('#diagText').textContent = diagText();
+  dg.querySelector('#diagClear').onclick = () => { diag = {}; diagPrev = null; saveDiag(); renderSettings(); };
 
   // 테스트 위치
   const ts = el('div', 'section', `<h2>테스트 위치</h2><div class="hint">코스 밖에서 시험할 때 GPS 대신 쓸 좌표. 비우면 실제 GPS를 씁니다.</div><input id="testPos" placeholder="-17.68xxxx, 49.50xxxx" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><div class="warnmsg" id="testPosW"></div>`);
@@ -1008,7 +1065,8 @@ function boot(){
   $('#holeBtn').onclick = pickHole;
   $('#unitBtn').onclick = () => { state.settings.units = state.settings.units === 'm' ? 'yd' : 'm'; save(); renderPlay(); };
   $('#menuBtn').onclick = openMenu;
-  applyLockShow();
+  applyLockShow(); initSleep();
+  if ('lockNotice' in state.settings) { const n = nativeApp(); if (state.settings.lockNotice && n && n.clearNotice) n.clearNotice(); delete state.settings.lockNotice; save(); }
   $('#measureBtn').onclick = startMeasure;
   $('#saveBtn').onclick = saveMeasure;
   $('#endBtn').onclick = endMeasure;
@@ -1017,8 +1075,8 @@ function boot(){
   document.querySelectorAll('[data-nav]').forEach(b => { b.onclick = () => nav(b.dataset.nav); });
   $('#importFile').addEventListener('change', onImportFile);
   renderPlay(); startGeo(); requestWake();
-  setInterval(() => { renderGps(); syncGeoMode(); }, 500);
+  setInterval(() => { diagTimer(); renderGps(); syncGeoMode(); }, 500);
   if (!nativeApp() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
-window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, VOICE, MAP, holePath, segDist, bearing, setPractice, setVoice, get auto(){ return auto; }};
+window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, VOICE, MAP, holePath, SLEEP, DIAG, setSleep, diagText, get sleeping(){ return sleeping; }, get diag(){ return diag; }, segDist, bearing, setPractice, setVoice, get auto(){ return auto; }};
 boot();

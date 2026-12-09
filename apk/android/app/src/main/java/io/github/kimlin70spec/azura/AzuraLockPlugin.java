@@ -30,4 +30,18 @@ public class AzuraLockPlugin extends Plugin {
             call.resolve();
         });
     }
+
+    /** 절전 화면용. 이 앱 창의 밝기만 바꾼다. value 0.01~1, 0보다 작으면 시스템 밝기를 따른다. 권한은 필요 없다. */
+    @PluginMethod
+    public void setBrightness(PluginCall call) {
+        final Double v = call.getDouble("value", -1.0);
+        final Activity activity = getActivity();
+        if (activity == null) { call.reject("No activity"); return; }
+        activity.runOnUiThread(() -> {
+            final WindowManager.LayoutParams lp = activity.getWindow().getAttributes();
+            lp.screenBrightness = v == null || v < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : (float) Math.max(0.01, Math.min(1.0, v));
+            activity.getWindow().setAttributes(lp);
+            call.resolve();
+        });
+    }
 }

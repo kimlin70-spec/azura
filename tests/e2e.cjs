@@ -399,6 +399,41 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await page.evaluate(() => document.getElementById('mapBtn').hidden), '좌표가 없는 홀(연습 코스의 빈 홀)에는 버튼 없음');
   await page.evaluate(() => window.__azura.setPractice(false)); await sleep(200);
 
+  // 16) 절전 화면과 터치 잠금: 화면 켜두기를 켜고 손대지 않으면 검은 화면(홀·거리만), 터치는 막히고 손잡이를 끝까지 밀어야 풀림
+  await page.evaluate(() => { const A = window.__azura; A.state.ui.hole = 4; A.renderPlay(); });
+  await fix(A4); await sleep(100);
+  await page.evaluate(() => { const A = window.__azura; A.SLEEP.idleMs = 600; });
+  await sleep(1300);
+  ok(!(await page.evaluate(() => window.__azura.sleeping)), '화면 켜두기가 꺼져 있으면 절전 화면으로 가지 않음');
+  await page.evaluate(() => { window.__azura.state.settings.keepAwake = true; });
+  await sleep(1500);
+  const sl = await page.evaluate(() => { const el = document.getElementById('sleep'); return {on: window.__azura.sleeping, shown: !el.hidden, hole: el.querySelector('.sl-hole').textContent, num: el.querySelector('.sl-num').textContent, sub: el.querySelector('.sl-sub').textContent}; });
+  ok(sl.on && sl.shown && sl.hole === '4번홀' && sl.num === `${nA}m` && /±\d+ m/.test(sl.sub), `20초(시험은 0.6초) 손대지 않으면 절전 화면: ${JSON.stringify(sl)}`);
+  await page.mouse.click(180, 200); await sleep(200);
+  ok((await page.evaluate(() => window.__azura.sleeping && document.getElementById('sleep').classList.contains('peek'))) && (await page.evaluate(() => window.__azura.state.ui.hole)) === 4, '화면을 눌러도 풀리지 않고 잠깐 밝아지기만 함');
+  await fix(along(T4, G4, 0.8)); await sleep(700);
+  ok((await page.evaluate(() => document.querySelector('#sleep .sl-num').textContent)) !== sl.num, '절전 화면에서도 거리는 계속 바뀜');
+  const kb = await page.locator('#sleep .sl-knob').boundingBox();
+  await page.mouse.move(kb.x + kb.width / 2, kb.y + kb.height / 2); await page.mouse.down(); await page.mouse.move(kb.x + kb.width / 2 + 60, kb.y + kb.height / 2, {steps: 4}); await page.mouse.up(); await sleep(200);
+  ok(await page.evaluate(() => window.__azura.sleeping), '손잡이를 조금만 밀면 풀리지 않음');
+  await page.mouse.move(kb.x + kb.width / 2, kb.y + kb.height / 2); await page.mouse.down(); await page.mouse.move(kb.x + kb.width / 2 + 260, kb.y + kb.height / 2, {steps: 8}); await page.mouse.up(); await sleep(200);
+  ok(!(await page.evaluate(() => window.__azura.sleeping)) && (await page.evaluate(() => document.getElementById('sleep').hidden)), '손잡이를 끝까지 밀면 풀림');
+  await page.evaluate(() => { const A = window.__azura; A.SLEEP.idleMs = 20000; A.state.settings.keepAwake = false; });
+
+  // 17) 진단 기록: 위치 개수와 끊긴 시간을 화면 상태별로 남기고 설정과 백업에 보여 줌
+  const dg = await page.evaluate(async () => {
+    const A = window.__azura, real = Date.now; let t = real();
+    for (const k of Object.keys(A.diag)) delete A.diag[k];
+    Date.now = () => t;
+    const push = acc => A.onFix({coords: {latitude: -17.7098, longitude: 49.5107, accuracy: acc}, timestamp: t});
+    push(4); t += 1000; push(4); t += 1000; push(30); t += 40000; push(4); t += 1000; push(4);
+    Date.now = real;
+    const day = A.diag[Object.keys(A.diag)[0]];
+    return {v: day.v, list: day.list, text: A.diagText(), inBackup: !!JSON.parse(A.backupJson()).diag};
+  });
+  ok(dg.v.n >= 5 && dg.v.bad >= 1 && dg.v.max === 40 && dg.v.gaps === 1 && dg.list.length === 1 && dg.list[0].s === 40 && dg.list[0].m === 'v', `진단: 위치 ${dg.v.n}개, 부정확 ${dg.v.bad}, 최대 끊김 ${dg.v.max}초, 15초 넘게 ${dg.v.gaps}번`);
+  ok(/화면 켬 .*가장 길게 끊김 40초, 15초 넘게 끊김 1번/.test(dg.text) && /길게 끊긴 때: \d\d:\d\d:\d\d 화면 켬 40초/.test(dg.text) && dg.inBackup, `진단 요약과 백업 포함: ${dg.text.replace(/\n/g, ' / ')}`);
+
   ok(errors.length === 0, `페이지 오류 없음 ${errors.length ? JSON.stringify(errors) : ''}`);
   await browser.close(); server.close();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');

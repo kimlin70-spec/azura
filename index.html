@@ -56,6 +56,18 @@ textarea{min-height:140px}
 .holemap line.mk{stroke:#fff;stroke-width:2}.holemap text.mk{fill:#fff;font-size:13px;font-weight:700}
 .holemap .mp{fill:#fff}.holemap .mc{fill:#fff;stroke:#2f7d39;stroke-width:2}
 .holemap line.me{stroke:#d9480f;stroke-width:2.5}.holemap circle.me{fill:#d9480f;stroke:#fff;stroke-width:3}
+#sleep{position:fixed;inset:0;z-index:70;background:#000;color:#777;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:48px;touch-action:none;user-select:none;-webkit-user-select:none}
+#sleep[hidden]{display:none}
+#sleep.peek{color:#fff}
+#sleep .sl-in{text-align:center}
+#sleep .sl-hole{font-size:26px;font-weight:700}
+#sleep .sl-num{font-size:120px;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
+#sleep .sl-num span{font-size:28px;margin-left:6px}
+#sleep .sl-sub{font-size:18px}
+#sleep .sl-track{position:relative;width:min(300px,80vw);height:64px;border:2px solid currentColor;border-radius:32px;display:flex;align-items:center;justify-content:center;font-size:17px}
+#sleep .sl-knob{position:absolute;left:4px;top:4px;width:52px;height:52px;border-radius:50%;background:currentColor;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;touch-action:none}
+#sleep .sl-knob{-webkit-text-fill-color:#000}
+#sleep .sl-tip{font-size:13px;opacity:.7}
 .compass svg{fill:var(--accent);margin-bottom:12px}
 .compass .cerr{position:absolute;left:0;right:0;bottom:4px;text-align:center;font-size:11px;font-weight:800;line-height:1;color:var(--accent);font-variant-numeric:tabular-nums}
 .compass.weak .cerr{color:#777}
@@ -166,6 +178,7 @@ tr.tot td{font-weight:800}
 </section>
 <div id="toast"></div>
 <div class="holemap" id="holemap" hidden></div>
+<div id="sleep" hidden><div class="sl-in"></div><div class="sl-track"><div class="sl-knob">→</div><span>밀어서 열기</span></div><div class="sl-tip">한 번 누르면 잠깐 밝아집니다</div></div>
 <div id="modal"></div>
 <input type="file" id="importFile" accept="application/json,.json" class="sr">
 <script src="./app.js"></script>

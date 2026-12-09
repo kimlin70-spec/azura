@@ -201,25 +201,17 @@
 
   /* ---------- 거리만 보기 모드용 (안드로이드) ----------
      lockScreen(on): 전원 버튼을 누르면 잠금 해제 없이 앱 화면이 바로 뜨게 한다(알람 앱이 쓰는 표준 기능).
-     distanceNotice({title, body}): 잠금화면과 알림창에 "7번홀 그린 143 m" 고정 알림. 소리·진동 없는 채널,
-     같은 id로 다시 올려 제자리에서 갱신. null이면 지운다. iOS에서는 둘 다 아무것도 하지 않는다. */
-  const NOTICE_ID = 7001, CHANNEL = 'azura-distance';
-  let channelReady = null, noticeQueue = Promise.resolve();
+     dim(on): 절전 화면일 때 이 앱 창의 밝기만 최소로 내린다(false면 시스템 밝기로 되돌린다).
+     clearNotice(): 예전 버전의 잠금화면 거리 알림(id 7001)이 남아 있으면 지운다. iOS에서는 모두 아무것도 하지 않는다. */
   function lockScreen(on){
     if (!Lock) return Promise.resolve();
     return Lock.setShowWhenLocked({on: !!on}).catch(e => console.warn('AzuraNative: 잠금화면 표시 실패: ' + errText(e)));
   }
-  function distanceNotice(info){
-    if (!Notif) return Promise.resolve();
-    noticeQueue = noticeQueue.then(async () => {
-      if (!info) { await Notif.cancel({notifications: [{id: NOTICE_ID}]}).catch(() => {}); return; }
-      await ensureNotificationPermission();
-      if (!channelReady) channelReady = Notif.createChannel({id: CHANNEL, name: '거리 표시', description: '거리만 보기 모드의 고정 알림', importance: 2, visibility: 1, vibration: false, sound: ''}).catch(() => {});
-      await channelReady;
-      await Notif.schedule({notifications: [{id: NOTICE_ID, title: info.title, body: info.body, channelId: CHANNEL, ongoing: true, autoCancel: false, silent: true, smallIcon: 'ic_notification', iconColor: '#1b7f3b'}]});
-    }).catch(e => console.warn('AzuraNative: 거리 알림 실패: ' + errText(e)));
-    return noticeQueue;
+  function dim(on){
+    if (!Lock) return Promise.resolve();
+    return Lock.setBrightness({value: on ? 0.01 : -1}).catch(e => console.warn('AzuraNative: 밝기 조절 실패: ' + errText(e)));
   }
+  function clearNotice(){ return Notif ? Notif.cancel({notifications: [{id: 7001}]}).catch(() => {}) : Promise.resolve(); }
 
   /* ---------- 음성 안내 (안드로이드) ----------
      speak(text): 내장 한국어 음성으로 읽는다(미디어 음량). status(): {ready, korean, volume 0~1, battery} 또는 null.
@@ -249,6 +241,8 @@
   if (isAndroid) App.addListener('backButton', () => {
     const modal = document.getElementById('modal');
     if (modal && modal.classList.contains('show')) { modal.click(); return; }
+    const sl = document.getElementById('sleep');
+    if (sl && !sl.hidden) return;                       // 절전 화면(터치 잠금) 중에는 뒤로 가기도 막는다
     const hm = document.getElementById('holemap');
     if (hm && !hm.hidden) { hm.click(); return; }
     const active = document.querySelector('.screen.active');
@@ -256,7 +250,7 @@
     App.minimizeApp().catch(() => {});
   });
 
-  // 잠금화면 표시·거리 알림·음성 안내는 안드로이드에만 있다. iOS에서는 속성 자체를 두지 않아 app.js가 메뉴 항목을 보여주지 않는다.
-  window.AzuraNative = Object.assign({isNative: true, platform, geo, exportFile, keepAwake}, isAndroid ? {lockScreen, distanceNotice, voice, compass} : {});
+  // 잠금화면 표시·밝기 조절·음성 안내는 안드로이드에만 있다. iOS에서는 속성 자체를 두지 않아 app.js가 메뉴 항목을 보여주지 않는다.
+  window.AzuraNative = Object.assign({isNative: true, platform, geo, exportFile, keepAwake}, isAndroid ? {lockScreen, dim, clearNotice, voice, compass} : {});
   console.log('AzuraNative ready ' + platform);
 })();

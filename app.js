@@ -1,7 +1,6 @@
 'use strict';
 /* Azura Golf GPS — 개인용 거리·샷 기록 앱. 외부 라이브러리 없음. */
 const STORE_KEY = 'azura.gps.v1';
-const CLUBS_DEFAULT = ['드라이버','5번 우드','4번 유틸','5번 아이언','7번 아이언','8번 아이언','9번 아이언','P','A','S','퍼터'];
 const YD = 1.0936133;
 /* 안드로이드 APK 안에서 돌 때만 apk/native.js가 window.AzuraNative를 만든다.
    브라우저에서는 undefined라서 아래 분기들은 전부 기존 동작 그대로다. */
@@ -68,11 +67,11 @@ function defaultState(){
   return {
     schema: 1,
     settings: {
-      units: 'm', keepAwake: false, lockShow: true, autoHole: true, voice: false, clubs: CLUBS_DEFAULT.slice(), testPos: null,
+      units: 'm', keepAwake: false, lockShow: true, autoHole: true, voice: false, testPos: null,
       practice: false, courseAlt: null,      // 연습 코스를 쓰는 동안 courseAlt에 실제 코스를 넣어 둔다(끄면 서로 바꾼다)
       course: { name: 'Azura Golf Resort', holes: Array.from({length: 18}, (_, i) => defaultHole(i)) }
     },
-    rounds: [], activeRoundId: null, ui: {hole: 1, mark: null, holeSince: 0}
+    rounds: [], activeRoundId: null, ui: {hole: 1, holeSince: 0}
   };
 }
 let state = load();
@@ -91,18 +90,15 @@ function normalize(s){
   const st = s.settings; st.practice = !!st.practice;
   if (st.practice) { if (!okCourse(st.course)) st.course = emptyCourse(); if (!okCourse(st.courseAlt)) st.courseAlt = d.settings.course; }
   else { if (!okCourse(st.course)) st.course = d.settings.course; if (!okCourse(st.courseAlt)) st.courseAlt = null; }
-  if (!Array.isArray(s.settings.clubs) || !s.settings.clubs.length) s.settings.clubs = CLUBS_DEFAULT.slice();
   (st.practice ? st.courseAlt : st.course).holes.forEach((h, i) => { if (h.par == null && !h.center) Object.assign(h, defaultHole(i)); if (h.tee === undefined) h.tee = null; fillDefaults(h, i); });
   applyPointFixes((st.practice ? st.courseAlt : st.course).holes);
   s.rounds = Array.isArray(s.rounds) ? s.rounds : [];
-  s.ui = Object.assign(d.ui, s.ui || {});
+  s.ui = Object.assign(d.ui, s.ui || {}); delete s.ui.mark;   // 예전 '여기서 측정' 기준점
   return s;
 }
 function save(){ try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { console.error(e); toast('저장 실패: 저장공간을 확인하세요'); } }
-function uid(){ return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10)); }
 function pad(n){ return String(n).padStart(2, '0'); }
 function fmtDate(d){ return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
-function fmtTime(d){ return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
 function today(){ return fmtDate(new Date()); }
 function median(a){ const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 
@@ -158,20 +154,19 @@ function onFix(p){
   diagFix(now, f);
   const near = distM(f, courseCenter()) <= (onCourse ? 1800 : 1500);    // 경계에서 워처가 켜졌다 꺼졌다 하지 않게 여유를 둔다
   if (near || f.ok) onCourse = near;                                    // 부정확한 위치 하나로 "코스 밖"이 되어 GPS가 꺼지지 않게 한다
-  const m = state.ui.mark; if (m && !(now - new Date(m.t) < LONG_MS)) endMeasure();   // 끝내지 않고 둔 기준점은 3시간 뒤 버린다
   if (f.ok) { startTeeCheck(f); autoHoleCheck(f); voiceCheck(f); startCompass(f); }
   syncGeoMode();
   renderGps();
 }
 /* 화면이 꺼져도 GPS를 유지할 조건(앱 전용):
-   측정 중이거나 자동 홀 넘김·음성 안내가 켜진 채 코스 안(1.5 km)에 있으면서 화면이 켜져 있거나 꺼진 지 90분이 안 됐을 때.
+   자동 홀 넘김·음성 안내가 켜진 채 코스 안(1.5 km)에 있으면서 화면이 켜져 있거나 꺼진 지 90분이 안 됐을 때.
    조건이 바뀌면 워처를 바꾼다. 위치가 안 들어와도 꺼지도록 0.5초 타이머에서도 확인한다. */
-const LONG_MS = 3 * 3600000;      // 이만큼 지난 기준점은 버리고, 홀이 이만큼 그대로였으면 새 라운드로 본다
+const LONG_MS = 3 * 3600000;      // 홀이 이만큼 그대로였으면 새 라운드로 본다
 let bgMode = false, onCourse = false, lastActive = Date.now();
 function wantBg(){
   const st = state.settings;
   const recent = document.visibilityState === 'visible' || Date.now() - lastActive < 90 * 60000;
-  return !!(recent && (state.ui.mark || ((st.autoHole || st.voice) && onCourse)));
+  return !!(recent && (st.autoHole || st.voice) && onCourse);
 }
 function syncGeoMode(){ if (!nativeApp() || state.settings.testPos) return; if (wantBg() !== bgMode) startGeo(); }
 function courseCenter(){
@@ -203,66 +198,8 @@ async function requestWake(){
 function releaseWake(){ if (nativeApp()) { nativeApp().keepAwake(false); return; } if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } }
 function vibrate(p){ try { navigator.vibrate && navigator.vibrate(p); } catch (e) { /* 무시 */ } }
 
-/* ---------- 라운드: 하루에 하나. 처음 저장할 때 자동으로 만들고, 날짜가 바뀌면 새로 만든다 ---------- */
-function activeRound(){
-  const r = state.rounds.find(x => x.id === state.activeRoundId) || null;
-  if (r && fmtDate(new Date(r.startedAt)) !== today()) { const le = r.events[r.events.length - 1]; r.endedAt = r.endedAt || (le ? le.t : r.startedAt); state.activeRoundId = null; return null; }
-  return r;
-}
-function ensureRound(){
-  let r = activeRound(); if (r) return r;
-  r = {id: uid(), startedAt: new Date().toISOString(), endedAt: null, startHole: state.ui.hole, events: []};
-  state.rounds.push(r); state.activeRoundId = r.id; return r;
-}
 function hole(no){ return state.settings.course.holes[no - 1]; }
 function holeCenter(no){ const h = hole(no); return h && h.center ? h.center : null; }
-function isPutter(c){ return !!c && /퍼터|putter|^pt$/i.test(c); }
-const r1 = v => Math.round(v * 10) / 10;
-/* 예전 방식(클럽 탭) 기록의 샷 거리 = 같은 홀의 다음 위치 이벤트까지. CSV에서 예전 라운드를 같은 표로 내보낼 때만 쓴다. */
-function shotDistance(round, ev){
-  const none = {dist: null, end: null};
-  if (ev.type !== 'shot' || ev.lat == null || isPutter(ev.club)) return none;
-  const evs = round.events; const i = evs.indexOf(ev);
-  for (let j = i + 1; j < evs.length; j++) {
-    const n = evs[j]; if (n.hole !== ev.hole) continue;
-    if (n.type === 'penalty' || n.type === 'missed') return none;
-    if (n.type === 'shot' || n.type === 'holeout') return n.lat == null ? none : {dist: distM(ev, n), end: n};
-  }
-  return none;
-}
-
-/* ---------- 기준점에서 거리 ----------
-   평소 기준점은 지금 홀의 티다("티에서 213 m"가 늘 보인다). "여기서 측정"을 누르면 그 자리가 기준점이 되고,
-   그동안만 "저장"으로 클럽을 골라 한 줄 남길 수 있다(시작점·끝점·거리). 저장하면 그 자리가 다음 기준점이 된다.
-   "측정 끝"을 누르거나 홀이 바뀌면 기준점은 다시 티로 돌아간다. */
-function startMeasure(){
-  const f = needFix(); if (!f) return;
-  if (f.acc > 15) { toast(`GPS 정확도 ±${Math.round(f.acc)} m. 더 좋아질 때까지 기다리세요`); return; }
-  const h = state.ui.hole; const c = holeCenter(h);
-  state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: new Date().toISOString(), hole: h, dtg: c ? r1(distM(f, c)) : null};
-  save(); vibrate([40]); syncGeoMode(); renderPlay();
-}
-function endMeasure(){ state.ui.mark = null; save(); syncGeoMode(); renderPlay(); }
-function saveMeasure(){
-  const m = state.ui.mark; if (!m) return;
-  const f = needFix(); if (!f) return;
-  const d = distM(m, f);
-  pickClub({title: `${fmtDist(d)} 저장`, body: '클럽을 고르면 기록에 남습니다.', none: '클럽 없이 저장'}).then(club => {
-    if (club === null) return;
-    const round = ensureRound(); const c = holeCenter(m.hole);
-    const ev = {id: uid(), t: new Date().toISOString(), type: 'measure', hole: m.hole, club: club || null,
-      lat0: m.lat, lon0: m.lon, acc0: m.acc, t0: m.t, dtg0: m.dtg, lat: f.lat, lon: f.lon, acc: r1(f.acc), dist: r1(d), dtg: c ? r1(distM(f, c)) : null};
-    round.events.push(ev);
-    const h = state.ui.hole; const hc = holeCenter(h);
-    state.ui.mark = {lat: f.lat, lon: f.lon, acc: r1(f.acc), t: ev.t, hole: h, dtg: hc ? r1(distM(f, hc)) : null};   // 공 자리가 다음 기준점
-    save(); vibrate([40]); renderPlay();
-    toast(`저장: ${club || '클럽 없음'} ${fmtDist(d)}`, {label: '되돌리기', fn: () => {
-      round.events = round.events.filter(x => x.id !== ev.id); state.ui.mark = m; save(); renderPlay();
-    }});
-  });
-}
-function measuresOf(round){ return (round.events || []).filter(e => e.type === 'measure'); }
-
 /* ---------- 자동 홀 넘김 ----------
    이 코스는 그린과 티를 여러 홀이 같이 쓰므로 "가장 가까운 홀"로 고르지 않고, 현재 홀에서 다음 홀로만 넘긴다.
    ① 홀을 끝냈다는 증거: 그린 30 m 안에 1분 넘게 머묾(퍼팅). 그 뒤 다음 홀 티 20 m 안에 들어오면 넘긴다.
@@ -308,11 +245,11 @@ function autoHoleCheck(f){
   if ((auto.teeHits >= 2 || auto.leaveHits >= 2 || (onNext && auto.lineHits >= auto.lineNeed)) && !$('#modal').classList.contains('show')) advanceHole();
 }
 function advanceHole(){
-  const from = state.ui.hole; const hadMark = state.ui.mark; const hadSince = state.ui.holeSince;
-  state.ui.hole = from % 18 + 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); vibrate([60, 80, 60]); renderPlay();
-  toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.mark = hadMark; state.ui.holeSince = hadSince; save(); autoReset(); auto.blocked = true; renderPlay(); }});
+  const from = state.ui.hole; const hadSince = state.ui.holeSince;
+  state.ui.hole = from % 18 + 1; state.ui.holeSince = Date.now(); save(); autoReset(); vibrate([60, 80, 60]); renderPlay();
+  toast(`${state.ui.hole}번홀로 넘어감`, {label: '되돌리기', fn: () => { state.ui.hole = from; state.ui.holeSince = hadSince; save(); autoReset(); auto.blocked = true; renderPlay(); }});
 }
-function setHole(no){ state.ui.hole = no; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); syncGeoMode(); renderPlay(); }
+function setHole(no){ state.ui.hole = no; state.ui.holeSince = Date.now(); save(); autoReset(); syncGeoMode(); renderPlay(); }
 /* 홀이 3시간 넘게 그대로였으면 새 라운드로 본다. 그때 1번이나 10번 티에 서 있으면 그 홀로 맞춘다.
    홀이 된 시각은 그대로 둬서, 첫 홀을 넘기기 전까지는 다른 쪽 티로 옮겨 서면 다시 맞춘다(지나가다 잘못 맞춘 것을 스스로 고침). */
 function startTeeCheck(f){
@@ -381,7 +318,7 @@ function setPractice(on){
   const st = state.settings; if (!!st.practice === !!on) return;
   const other = st.courseAlt || (on ? emptyCourse() : defaultState().settings.course);
   st.courseAlt = st.course; st.course = other; st.practice = !!on;
-  state.ui.hole = 1; state.ui.mark = null; state.ui.holeSince = Date.now(); save(); autoReset(); voiceReset(); renderPlay();
+  state.ui.hole = 1; state.ui.holeSince = Date.now(); save(); autoReset(); voiceReset(); renderPlay();
   toast(on ? '연습 코스로 바꿨습니다. 실제 코스 좌표는 그대로 보관됩니다' : '실제 코스로 돌아왔습니다');
 }
 
@@ -552,13 +489,6 @@ function recordGreenPoint(){
        buttons: [{label: `앞 · ${info('front')}`, value: 'front'}, {label: `중앙 · ${info('center')}`, value: 'center', kind: 'primary'}, {label: `뒤 · ${info('back')}`, value: 'back'}, {label: `티 · ${info('tee')}`, value: 'tee'}, {label: '취소', value: null}]})
     .then(v => { if (v) setPointFromGps(h, v); });
 }
-function deleteRound(r){
-  ask({title: '기록 삭제', body: `${fmtDate(new Date(r.startedAt))} 기록을 삭제합니다. 되돌릴 수 없습니다.`, buttons: [{label: '삭제', value: true, kind: 'danger'}, {label: '취소', value: null}]}).then(v => {
-    if (!v) return;
-    if (state.activeRoundId === r.id) state.activeRoundId = null;
-    state.rounds = state.rounds.filter(x => x.id !== r.id); save(); renderRounds();
-  });
-}
 
 /* ---------- 모달/토스트 ---------- */
 function ask(o){
@@ -582,14 +512,6 @@ function pickHole(){
     for (let i = 1; i <= 18; i++) { const b = document.createElement('button'); b.textContent = i; if (i === state.ui.hole) b.classList.add('cur'); b.onclick = () => done(i); g.appendChild(b); }
     return g;
   }, buttons: [{label: '닫기', value: null}]}).then(v => { if (v) setHole(v); });
-}
-/* 취소 → null, 클럽 모름 → '' */
-function pickClub(o){
-  return ask({title: o.title, body: o.body, content: done => {
-    const g = document.createElement('div'); g.className = 'clubpick';
-    state.settings.clubs.forEach(c => { const b = document.createElement('button'); b.textContent = c; b.onclick = () => done(c); g.appendChild(b); });
-    return g;
-  }, buttons: [{label: o.none || '클럽 모름', value: ''}, {label: '취소', value: null}]});
 }
 let toastTimer = null;
 function toast(msg, action){
@@ -671,30 +593,6 @@ function courseWarnings(){
 }
 
 /* ---------- 내보내기/가져오기 ---------- */
-function csvEscape(v){ v = v == null ? '' : String(v); return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
-const n1 = v => v == null ? '' : String(Math.round(v * 10) / 10);
-const n6 = v => v == null ? '' : v.toFixed(6);
-function csvRows(round){
-  const rows = []; const sec = (a, b) => { const x = (new Date(b) - new Date(a)) / 1000; return isFinite(x) && x >= 0 ? Math.round(x) : ''; };
-  for (const ev of round.events) {
-    const H = hole(ev.hole) || {}; const par = H.par == null ? '' : H.par;
-    if (ev.type === 'measure') {
-      const d = new Date(ev.t);
-      rows.push([fmtDate(d), fmtTime(d), ev.hole, par, ev.club || '', n6(ev.lat0), n6(ev.lon0), n1(ev.acc0), n6(ev.lat), n6(ev.lon), n1(ev.acc), n1(ev.dist), n1(ev.dtg0), n1(ev.dtg), sec(ev.t0, ev.t), '']);
-    } else if (ev.type === 'shot') {   // 예전 방식 기록: 다음 탭 위치까지를 한 줄로
-      const sd = shotDistance(round, ev); if (sd.dist == null) continue;
-      const d = new Date(sd.end.t); const c = holeCenter(ev.hole);
-      rows.push([fmtDate(d), fmtTime(d), ev.hole, par, ev.club || '', n6(ev.lat), n6(ev.lon), n1(ev.acc), n6(sd.end.lat), n6(sd.end.lon), n1(sd.end.acc), n1(sd.dist), n1(ev.dtg), n1(c ? distM(sd.end, c) : null), sec(ev.t, sd.end.t), '예전 방식 기록']);
-    }
-  }
-  return rows;
-}
-function csvText(rounds){
-  const head = ['날짜', '시각', '홀', '파', '클럽', '시작위도', '시작경도', '시작정확도m', '끝위도', '끝경도', '끝정확도m', '거리m', '칠때그린거리m', '끝난뒤그린거리m', '걸린시간초', '비고'];
-  const lines = [head.join(',')];
-  for (const r of rounds) for (const row of csvRows(r)) lines.push(row.map(csvEscape).join(','));
-  return '﻿' + lines.join('\r\n') + '\r\n';
-}
 async function exportFile(name, text, mime){
   if (nativeApp()) { try { await nativeApp().exportFile(name, text, mime); } catch (e) { toast('내보내기 실패: ' + (e && e.message ? e.message : e)); } return; }
   const blob = new Blob([text], {type: mime});
@@ -705,8 +603,6 @@ async function exportFile(name, text, mime){
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
-function exportRoundCsv(r){ exportFile(`azura_round_${fmtDate(new Date(r.startedAt))}.csv`, csvText([r]), 'text/csv;charset=utf-8'); }
-function exportAllCsv(){ const rs = state.rounds.slice().sort((a, b) => a.startedAt.localeCompare(b.startedAt)); exportFile(`azura_all_shots_${today()}.csv`, csvText(rs), 'text/csv;charset=utf-8'); }
 function backupJson(){ return JSON.stringify({app: 'azura-gps', schema: 1, exportedAt: new Date().toISOString(), settings: state.settings, rounds: state.rounds, diag}, null, 1); }
 function exportBackup(){ exportFile(`azura_backup_${today()}.json`, backupJson(), 'application/json'); }
 function importData(data, mode){
@@ -726,9 +622,9 @@ function onImportFile(e){
   rd.onload = () => {
     let data; try { data = JSON.parse(rd.result); } catch (err) { toast('JSON을 읽을 수 없습니다'); return; }
     if (!data || data.app !== 'azura-gps' || !Array.isArray(data.rounds)) { toast('이 앱의 백업 파일이 아닙니다'); return; }
-    ask({title: '가져오기', body: `라운드 ${data.rounds.length}개가 있습니다.\n같은 라운드는 기록이 더 많은 쪽을 남깁니다.`,
-         buttons: [{label: '라운드 + 설정(코스·클럽) 모두', value: 'all', kind: 'primary'}, {label: '라운드만', value: 'rounds'}, {label: '취소', value: null}]}).then(v => {
-      if (!v) return; const r = importData(data, v); renderSettings(); startGeo(); toast(`가져옴: 새 라운드 ${r.added}, 갱신 ${r.replaced}`);
+    ask({title: '가져오기', body: `코스 좌표와 설정을 이 파일의 것으로 바꿉니다.`,
+         buttons: [{label: '가져오기', value: 'all', kind: 'primary'}, {label: '취소', value: null}]}).then(v => {
+      if (!v) return; const r = importData(data, v); renderSettings(); startGeo(); toast('가져왔습니다');
     });
   };
   rd.readAsText(file);
@@ -739,7 +635,6 @@ function nav(screen){
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   $('#s-' + screen).classList.add('active');
   if (screen === 'settings') renderSettings();
-  if (screen === 'rounds') renderRounds();
   if (screen === 'play') renderPlay();
   window.scrollTo(0, 0);
 }
@@ -837,13 +732,10 @@ function renderPlay(){
   renderGps();
 }
 function renderMark(f, fresh){
-  const m = state.ui.mark; const h = state.ui.hole; const tee = hole(h).tee;
-  document.body.classList.toggle('measuring', !!m); $('#markline').classList.toggle('stale', !fresh);
-  $('#measureBtn').textContent = m ? '여기서 다시' : '여기서 측정';
+  const h = state.ui.hole; const tee = hole(h).tee;
+  $('#markline').classList.toggle('stale', !fresh);
   const line = (lab, from) => `<span class="lab">${lab}</span><b>${f ? fmtNum(distM(from, f)) : '—'}</b><small>${unitLabel()}</small>`;
-  setHtml($('#markline'), m ? line('기준점에서', m) : tee ? line('티에서', tee) : `<button id="teeHere" data-hole="${h}">여기를 ${h}번홀 티로 기록</button>`);
-  const r = activeRound(); const ms = r ? measuresOf(r) : []; const le = ms[ms.length - 1];
-  $('#last').textContent = le ? `직전 저장 ${le.club || '클럽 없음'} ${fmtDist(le.dist)}` : '';
+  setHtml($('#markline'), tee ? line('티에서', tee) : `<button id="teeHere" data-hole="${h}">여기를 ${h}번홀 티로 기록</button>`);
 }
 function setHtml(el, html){ if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
 function renderGps(){
@@ -891,7 +783,6 @@ function openMenu(){
       {label: '음성 시험(10초 뒤 말하기)', value: 'voicetest'}] : []),
     {label: `화면 켜두기: ${state.settings.keepAwake ? '켬' : '끔'}`, value: 'wake'},
     {label: '그린·티 좌표를 현재 위치로 기록', value: 'green'},
-    {label: '측정 기록', value: 'rounds'},
     {label: '설정', value: 'settings'},
     {label: '닫기', value: null}]}).then(v => {
     switch (v) {
@@ -901,34 +792,9 @@ function openMenu(){
       case 'voicetest': testVoice(); break;
       case 'lockshow': state.settings.lockShow = !state.settings.lockShow; save(); applyLockShow(); toast(state.settings.lockShow ? '전원 버튼만 누르면 잠금 해제 없이 앱이 보입니다' : '잠금화면이 먼저 뜹니다'); break;
       case 'wake': state.settings.keepAwake = !state.settings.keepAwake; save(); if (state.settings.keepAwake) requestWake(); else releaseWake(); toast(`화면 켜두기 ${state.settings.keepAwake ? '켬' : '끔'}`); break;
-      case 'rounds': nav('rounds'); break;
       case 'settings': nav('settings'); break;
     }
   });
-}
-
-/* ---------- 화면: 측정 기록 ---------- */
-function renderRounds(){
-  const body = $('#roundsBody'); body.innerHTML = '';
-  const rounds = state.rounds.filter(r => r.events.length).sort((a, b) => b.startedAt.localeCompare(a.startedAt));   // 저장을 되돌려 빈 날은 숨긴다
-  const top = document.createElement('div'); top.className = 'rowbtns';
-  const b1 = document.createElement('button'); b1.textContent = '전체 기록 CSV'; b1.onclick = exportAllCsv;
-  const b2 = document.createElement('button'); b2.textContent = '전체 백업 JSON'; b2.onclick = exportBackup;
-  top.append(b1, b2); body.appendChild(top);
-  if (!rounds.length) { const p = document.createElement('div'); p.className = 'hint'; p.textContent = '아직 저장한 측정이 없습니다. 플레이 화면에서 "여기서 측정" 뒤 "저장"을 누르면 여기에 쌓입니다.'; body.appendChild(p); return; }
-  for (const r of rounds) {
-    const rows = csvRows(r); const c = document.createElement('div'); c.className = 'card';
-    const title = document.createElement('div'); title.className = 't';
-    title.innerHTML = `<span>${fmtDate(new Date(r.startedAt))}</span><span>기록 ${rows.length}개</span>`;
-    const tbl = document.createElement('div'); tbl.style.display = 'none';
-    tbl.innerHTML = rows.length ? '<table><tr><th>홀</th><th>클럽</th><th>거리</th><th>칠 때 그린</th></tr>' + rows.map(x => `<tr><td>${x[2]}</td><td></td><td>${x[11] === '' ? '' : fmtDist(Number(x[11]))}</td><td>${x[12] === '' ? '' : fmtDist(Number(x[12]))}</td></tr>`).join('') + '</table>' : '<div class="hint">거리 기록이 없습니다.</div>';
-    tbl.querySelectorAll('tr').forEach((tr, i) => { if (i > 0) tr.children[1].textContent = rows[i - 1][4] || '—'; });   // 클럽 이름은 textContent로
-    const bs = document.createElement('div'); bs.className = 'rowbtns';
-    const s1 = document.createElement('button'); s1.textContent = '기록 보기'; s1.onclick = () => { tbl.style.display = tbl.style.display === 'none' ? '' : 'none'; };
-    const s2 = document.createElement('button'); s2.textContent = 'CSV'; s2.onclick = () => exportRoundCsv(r);
-    const s3 = document.createElement('button'); s3.textContent = '삭제'; s3.className = 'danger'; s3.onclick = () => deleteRound(r);
-    bs.append(s1, s2, s3); c.append(title, bs, tbl); body.appendChild(c);
-  }
 }
 
 /* ---------- 화면: 설정 ---------- */
@@ -957,24 +823,6 @@ function renderSettings(){
     holesEl.appendChild(row);
   });
 
-  // 클럽
-  const cs = el('div', 'section', `<h2>클럽 목록</h2><div class="hint">한 줄에 하나. 측정을 저장할 때 고르는 목록입니다. 고친 뒤 <b>저장</b>을 누르세요.</div><textarea id="clubsTa" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><div class="rowbtns"><button id="clubsSave" class="primary">저장</button><button id="clubsReset">기본 목록으로</button></div>`);
-  body.appendChild(cs); const ta = cs.querySelector('#clubsTa'); ta.value = s.clubs.join('\n');
-  const saveClubs = quiet => {
-    const list = Array.from(new Set(ta.value.split('\n').map(x => x.trim()).filter(Boolean)));
-    if (!list.length) { if (!quiet) { toast('클럽이 하나 이상 필요합니다'); ta.value = s.clubs.join('\n'); } return false; }
-    if (list.join('|') !== s.clubs.join('|')) { s.clubs = list; save(); }
-    if (!quiet) toast('클럽 목록 저장');
-    return true;
-  };
-  let taTimer = null;
-  ta.addEventListener('input', () => { clearTimeout(taTimer); taTimer = setTimeout(() => saveClubs(true), 600); }); // 타이핑 중에도 자동 저장
-  ta.addEventListener('change', () => saveClubs(false));
-  cs.querySelector('#clubsSave').onclick = () => { clearTimeout(taTimer); ta.blur(); saveClubs(false); };
-  cs.querySelector('#clubsReset').onclick = () => ask({title: '기본 목록으로', body: '클럽 목록을 처음 목록으로 되돌립니다. 지금 적어 둔 목록은 사라집니다.', buttons: [{label: '되돌리기', value: true, kind: 'danger'}, {label: '취소', value: null}]}).then(v => {
-    if (!v) return; clearTimeout(taTimer); s.clubs = CLUBS_DEFAULT.slice(); ta.value = s.clubs.join('\n'); save(); toast('기본 목록으로 복원');
-  });
-
   // 표시
   const us = el('div', 'section', `<h2>표시</h2><div class="switch"><span>거리 단위</span><button id="unitsBtn"></button></div><div class="switch"><span>자동 홀 넘김<br><span class="hint">다음 홀 티에 도착하거나 그린을 떠나면 다음 홀로 넘깁니다.</span></span><button id="autoBtn"></button></div><div class="switch"><span>화면 켜두기<br><span class="hint">앱이 열려 있는 동안 화면이 꺼지지 않습니다. 20초 동안 손대지 않으면 검은 절전 화면(홀과 거리만)으로 바뀌고 터치가 잠깁니다. 아래 손잡이를 오른쪽으로 밀면 풀립니다.</span></span><button id="awakeBtn"></button></div>`);
   body.appendChild(us);
@@ -1001,17 +849,16 @@ function renderSettings(){
   });
 
   // 데이터
-  const ds = el('div', 'section', `<h2>데이터</h2><div class="hint">코스 좌표는 다시 넣을 수 있지만 측정 기록은 되살릴 수 없습니다. 가끔 백업을 내보내세요.</div><div class="rowbtns"><button id="bkBtn">전체 백업 JSON</button><button id="imBtn">JSON 가져오기</button><button id="csvAllBtn">전체 기록 CSV</button></div><div class="rowbtns"><button id="wipeBtn" class="danger">모든 데이터 삭제</button></div>`);
+  const ds = el('div', 'section', `<h2>데이터</h2><div class="hint">코스 좌표와 설정을 파일로 내보내 두면 폰을 바꿔도 되살릴 수 있습니다.</div><div class="rowbtns"><button id="bkBtn">전체 백업 JSON</button><button id="imBtn">JSON 가져오기</button></div><div class="rowbtns"><button id="wipeBtn" class="danger">모든 데이터 삭제</button></div>`);
   body.appendChild(ds);
   ds.querySelector('#bkBtn').onclick = exportBackup;
   ds.querySelector('#imBtn').onclick = () => $('#importFile').click();
-  ds.querySelector('#csvAllBtn').onclick = exportAllCsv;
-  ds.querySelector('#wipeBtn').onclick = () => ask({title: '모든 데이터 삭제', body: '코스 좌표, 클럽, 모든 라운드 기록을 지웁니다. 되돌릴 수 없습니다. 먼저 백업을 내보내세요.', buttons: [{label: '모두 삭제', value: true, kind: 'danger'}, {label: '취소', value: null}]}).then(v => {
+  ds.querySelector('#wipeBtn').onclick = () => ask({title: '모든 데이터 삭제', body: '코스 좌표와 설정, 기록을 모두 지웁니다. 되돌릴 수 없습니다. 먼저 백업을 내보내세요.', buttons: [{label: '모두 삭제', value: true, kind: 'danger'}, {label: '취소', value: null}]}).then(v => {
     if (!v) return; state = defaultState(); save(); autoReset(); startGeo(); renderSettings(); toast('모든 데이터를 지웠습니다');
   });
 
   // 쓰는 법
-  body.appendChild(el('div', 'section', `<h2>쓰는 법</h2><div class="hint">· 위 숫자는 지금 홀 그린 중앙까지, 아래 숫자는 이 홀 티에서 지금 자리까지 거리입니다.<br>· 티 좌표가 없는 홀은 아래 숫자 자리에 <b>여기를 N번홀 티로 기록</b> 버튼이 뜹니다. 티에 서서 누르세요. 다시 찍으려면 위 표의 티 칸 📍나 메뉴의 "현재 위치로 기록"을 씁니다.<br>· 티가 아닌 곳부터 재려면 <b>여기서 측정</b>을 누릅니다. 그동안은 <b>저장</b>으로 클럽을 골라 한 줄 남길 수 있고, <b>측정 끝</b>을 누르거나 홀이 바뀌면 다시 티 기준으로 돌아갑니다.<br>· 홀은 그린에서 퍼팅을 마치고 다음 홀 티에 도착하거나 그린을 떠나면 자동으로 넘어갑니다. 틀리면 안내의 되돌리기나 ◀ ▶로 고칩니다.</div>`));
+  body.appendChild(el('div', 'section', `<h2>쓰는 법</h2><div class="hint">· 위 숫자는 지금 홀 그린 중앙까지, 아래 숫자는 이 홀 티에서 지금 자리까지 거리입니다.<br>· 티 좌표가 없는 홀은 아래 숫자 자리에 <b>여기를 N번홀 티로 기록</b> 버튼이 뜹니다. 티에 서서 누르세요. 다시 찍으려면 위 표의 티 칸 📍나 메뉴의 "현재 위치로 기록"을 씁니다.<br>· 홀은 그린에서 퍼팅을 마치고 다음 홀 티에 도착하거나 그린을 떠나면 자동으로 넘어갑니다. 틀리면 안내의 되돌리기나 ◀ ▶로 고칩니다.</div>`));
 }
 function shortDate(iso){ const d = new Date(iso); return isNaN(d) ? '' : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function srcText(H){
@@ -1067,9 +914,6 @@ function boot(){
   $('#menuBtn').onclick = openMenu;
   applyLockShow(); initSleep();
   if ('lockNotice' in state.settings) { const n = nativeApp(); if (state.settings.lockNotice && n && n.clearNotice) n.clearNotice(); delete state.settings.lockNotice; save(); }
-  $('#measureBtn').onclick = startMeasure;
-  $('#saveBtn').onclick = saveMeasure;
-  $('#endBtn').onclick = endMeasure;
   $('#markline').addEventListener('click', e => { const b = e.target.closest('#teeHere'); if (b && Number(b.dataset.hole) === state.ui.hole) setPointFromGps(state.ui.hole, 'tee'); });
   autoReset();
   document.querySelectorAll('[data-nav]').forEach(b => { b.onclick = () => nav(b.dataset.nav); });
@@ -1078,5 +922,5 @@ function boot(){
   setInterval(() => { diagTimer(); renderGps(); syncGeoMode(); }, 500);
   if (!nativeApp() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
-window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, csvText, distM, shotDistance, importData, backupJson, renderPlay, startGeo, onFix, AUTO, VOICE, MAP, holePath, SLEEP, DIAG, setSleep, diagText, get sleeping(){ return sleeping; }, get diag(){ return diag; }, segDist, bearing, setPractice, setVoice, get auto(){ return auto; }};
+window.__azura = {get state(){ return state; }, set state(v){ state = v; }, save, load, parseCoord, distM, importData, backupJson, renderPlay, startGeo, onFix, AUTO, VOICE, MAP, holePath, SLEEP, DIAG, setSleep, diagText, get sleeping(){ return sleeping; }, get diag(){ return diag; }, segDist, bearing, setPractice, setVoice, get auto(){ return auto; }};
 boot();

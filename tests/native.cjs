@@ -199,11 +199,11 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     ok(await page.evaluate(() => !document.getElementById('distblock').classList.contains('stale')), '위치가 신선함(stale 아님)');
     ok(A.logCount('AzuraNative first fix ±4 m') === 1, "첫 위치 → 콘솔 표식 'AzuraNative first fix ±4 m' 1회");
 
-    // 4) 여기서 측정 → 알림 권한 + 백그라운드 워처로 교체(측정 중에는 화면이 꺼져도 GPS 유지)
+    // 4) 코스 안에 들어옴(자동 홀 넘김 켬) → 알림 권한 + 백그라운드 워처로 교체(화면이 꺼져도 GPS 유지)
     const removeBefore = await count('BackgroundGeolocation', 'removeWatcher');
-    await pushLoc(w1.id, TEE);
-    await page.locator('#measureBtn').click(); await sleep(300);
-    ok(await page.evaluate(() => document.body.classList.contains('measuring')), '여기서 측정 → 측정 중');
+    ok((await page.locator('#measureBtn, #saveBtn, #endBtn, #s-rounds').count()) === 0, '측정·저장·측정 끝 버튼과 측정 기록 화면 없음');
+    const onC = {lat: hole1.lat - 0.002, lon: hole1.lon}, onC2 = {lat: hole1.lat - 0.0015, lon: hole1.lon};   // 1번홀 그린에서 약 220 m, 165 m (코스 안)
+    await pushLoc(w1.id, onC); await sleep(300);
     const w2 = await waitFor(async () => { const a = await callsOf('BackgroundGeolocation', 'addWatcher'); return a.length >= 2 ? a[1] : null; });
     const cp = await callsOf('LocalNotifications', 'checkPermissions'), rp = await callsOf('LocalNotifications', 'requestPermissions');
     ok(cp.length === 1 && rp.length === 1 && w2 && cp[0].i < rp[0].i && rp[0].i < w2.i, `알림 권한 checkPermissions → requestPermissions → addWatcher 순서 (${cp.length}/${rp.length})`);
@@ -211,11 +211,9 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     ok(rm.length === removeBefore + 1 && rm[rm.length - 1].options.id === w1.id, `이전 fg 워처(${w1.id}) removeWatcher`);
     ok(!!w2 && typeof w2.options.backgroundMessage === 'string' && w2.options.backgroundMessage.length > 0 && typeof w2.options.backgroundTitle === 'string', `새 워처는 backgroundMessage 있음(bg) ${w2 ? JSON.stringify(w2.options) : ''}`);
     ok((await watcherIds()).join() === (w2 ? w2.id : ''), '활성 워처 1개(bg)');
-    await pushLoc(w2.id, P2); await sleep(300);
-    const d1 = await hav(TEE, P2);
-    ok((await num('#markline b')) === Math.round(d1), `bg 워처 위치로 기준점에서 ${Math.round(d1)} m 표시 (화면: ${await text('#markline')})`);
-    await page.locator('#saveBtn').click(); await sleep(200); await page.getByRole('button', {name: '드라이버', exact: true}).click(); await sleep(300);
-    ok((await text('#last')) === `직전 저장 드라이버 ${Math.round(d1)} m` && (await page.evaluate(() => window.__azura.state.rounds.length)) === 1, `저장 → 직전 저장 드라이버 ${Math.round(d1)} m, 기록 1줄`);
+    await pushLoc(w2.id, onC2); await sleep(300);
+    const d1 = await hav(onC2, hole1);
+    ok(near(await num('#distblock .num'), Math.round(d1), 1), `bg 워처 위치로 그린까지 ${Math.round(d1)} m 표시 (화면: ${await num('#distblock .num')})`);
 
     // 5) visibilitychange(visible) → 같은 모드면 워처 유지
     const a5 = await count('BackgroundGeolocation', 'addWatcher'), r5 = await count('BackgroundGeolocation', 'removeWatcher');
@@ -225,30 +223,27 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     ok((await count('BackgroundGeolocation', 'addWatcher')) === a5 && (await count('BackgroundGeolocation', 'removeWatcher')) === r5, 'visibilitychange 뒤 addWatcher/removeWatcher 호출 수 불변');
     ok((await watcherIds()).join() === w2.id, '같은 bg 워처 유지');
 
-    // 6) 측정 끝 → 코스 밖이라 fg 워처로 복귀
-    await page.locator('#endBtn').click(); await sleep(400);
+    // 6) 코스 밖으로 나감 → fg 워처로 복귀
+    await pushLoc(w2.id, TEE); await sleep(400);
     const w3 = await waitFor(async () => { const a = await callsOf('BackgroundGeolocation', 'addWatcher'); return a.length >= 3 ? a[2] : null; });
     const rm6 = await callsOf('BackgroundGeolocation', 'removeWatcher');
     ok(rm6.length === r5 + 1 && rm6[rm6.length - 1].options.id === w2.id, `bg 워처(${w2.id}) removeWatcher`);
     ok(!!w3 && !('backgroundMessage' in w3.options) && !('backgroundTitle' in w3.options), `backgroundMessage 없는 fg 워처 추가 (호출 순서: ${w3 && w3.i < rm6[rm6.length - 1].i ? 'addWatcher → removeWatcher' : 'removeWatcher → addWatcher'}, 플러그인은 어느 순서든 최종 상태 동일)`);
     ok((await watcherIds()).join() === (w3 ? w3.id : ''), '활성 워처 1개(fg)');
-    await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '측정 기록', exact: true}).click(); await sleep(300);
-    ok((await active()) === 's-rounds', '메뉴 → 측정 기록 화면');
+    await page.locator('#menuBtn').click(); await sleep(200);
+    ok(!/측정/.test(await text('#modal')), '메뉴에 측정 기록 항목 없음');
+    await page.getByRole('button', {name: '설정', exact: true}).click(); await sleep(300);
 
-    // 7) 측정 기록 화면 CSV → Filesystem.writeFile(CACHE) → Share.share  (DATA 폴더 쓰기는 저장소 미러라 여기서 제외)
-    await page.locator('#roundsBody .card').getByRole('button', {name: 'CSV', exact: true}).click(); await sleep(400);
+    // 7) 설정 → 전체 백업 JSON → Filesystem.writeFile(CACHE) → Share.share  (DATA 폴더 쓰기는 저장소 미러라 여기서 제외)
+    await page.locator('#bkBtn').click(); await sleep(400);
     const wf = (await callsOf('Filesystem', 'writeFile')).filter(c => c.options.directory !== 'DATA'), sh = await callsOf('Share', 'share');
     const o = wf.length ? wf[0].options : {};
-    ok(wf.length === 1 && /^azura_round_\d{4}-\d{2}-\d{2}\.csv$/.test(o.path) && o.directory === 'CACHE' && o.encoding === 'utf8', `Filesystem.writeFile path=${o.path} directory=${o.directory} encoding=${o.encoding}`);
-    ok(typeof o.data === 'string' && o.data.charCodeAt(0) === 0xFEFF && o.data.includes('거리m') && o.data.includes('드라이버'), 'CSV 데이터가 BOM으로 시작하고 머리글·측정 포함');
-    const expectCsv = await page.evaluate(() => window.__azura.csvText([window.__azura.state.rounds[0]]));
-    ok(o.data === expectCsv, 'CSV 데이터가 csvText()와 동일');
+    ok(wf.length === 1 && /^azura_backup_\d{4}-\d{2}-\d{2}\.json$/.test(o.path) && o.directory === 'CACHE' && o.encoding === 'utf8', `Filesystem.writeFile path=${o.path} directory=${o.directory} encoding=${o.encoding}`);
+    ok(typeof o.data === 'string' && JSON.parse(o.data).app === 'azura-gps' && JSON.parse(o.data).settings.course.holes.length === 18, '백업 데이터에 코스 18홀 포함');
     ok(sh.length === 1 && wf.length === 1 && sh[0].i > wf[0].i && Array.isArray(sh[0].options.files) && sh[0].options.files.length === 1 && sh[0].options.files[0] === 'file:///cache/' + o.path, `Share.share가 writeFile 뒤에 그 uri로 호출 ${sh.length ? JSON.stringify(sh[0].options.files) : ''}`);
 
     // 8) 안드로이드 뒤로 가기
     ok(await page.evaluate(() => typeof window.__listeners['App:backButton'] === 'function'), "App.addListener('backButton') 콜백 등록됨");
-    await page.locator('#s-rounds [data-nav="play"]').click(); await sleep(150);
-    await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '설정', exact: true}).click(); await sleep(300);
     ok((await active()) === 's-settings', '설정 화면으로 이동');
     await back(); await sleep(200);
     ok((await active()) === 's-play', '설정 화면에서 뒤로 → 플레이 화면');
@@ -322,9 +317,8 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       ok(!(await page.evaluate(() => window.__azura.sleeping)) && br[br.length - 1].options.value === -1, '풀면 밝기 원복');
     }
 
-    // 12b) 자동 홀 넘김이 켜져 있고 코스 안(1.5 km)이면 측정·알림이 없어도 bg 워처, 끄면 fg
+    // 12b) 자동 홀 넘김이 켜져 있고 코스 안(1.5 km)이면 bg 워처, 끄면 fg
     {
-      const onC = {lat: hole1.lat - 0.002, lon: hole1.lon};                  // 1번홀 그린에서 약 220 m (코스 안)
       const before = await callsOf('BackgroundGeolocation', 'addWatcher');
       await pushLoc((await watcherIds())[0], onC); await sleep(400);
       const after = await callsOf('BackgroundGeolocation', 'addWatcher');
@@ -333,20 +327,19 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       const nBefore = await num('#distblock .num');
       await pushLoc((await watcherIds())[0], {lat: hole1.lat + 0.02, lon: hole1.lon}, 1500); await sleep(400);
       ok((await callsOf('BackgroundGeolocation', 'addWatcher')).length === after.length && (await num('#distblock .num')) === nBefore, `부정확한 먼 위치 하나: bg 워처 유지, 숫자 그대로 (${nBefore})`);
-      // 화면이 꺼진 지 90분이 넘으면 위치가 안 들어와도(타이머) fg 워처로 내려 GPS 서비스를 끈다. 측정 기준점이 남아 있어도 같다
-      await page.evaluate(() => { window.__azura.state.ui.mark = {lat: 0, lon: 0, acc: 4, t: new Date().toISOString(), hole: 1, dtg: null};
+      // 화면이 꺼진 지 90분이 넘으면 위치가 안 들어와도(타이머) fg 워처로 내려 GPS 서비스를 끈다.
+      await page.evaluate(() => { 
         Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); document.dispatchEvent(new Event('visibilitychange')); });
       await sleep(800);
       ok((await callsOf('BackgroundGeolocation', 'addWatcher')).length === after.length, '화면이 꺼진 직후에는 bg 워처 유지');
       await page.evaluate(() => { window.__realNow = Date.now; Date.now = () => window.__realNow() + 91 * 60000; });
       await sleep(800);
       const idle = await callsOf('BackgroundGeolocation', 'addWatcher');
-      ok(idle.length === after.length + 1 && !('backgroundMessage' in idle[idle.length - 1].options) && (await watcherIds()).length === 1, '화면이 꺼진 지 91분 → 위치가 안 와도 fg 워처로 내려감(측정 기준점이 남아 있어도)');
+      ok(idle.length === after.length + 1 && !('backgroundMessage' in idle[idle.length - 1].options) && (await watcherIds()).length === 1, '화면이 꺼진 지 91분 → 위치가 안 와도 fg 워처로 내려감');
       await page.evaluate(() => { Date.now = window.__realNow; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
       await sleep(500);
       const back = await callsOf('BackgroundGeolocation', 'addWatcher');
       ok(!!back[back.length - 1].options.backgroundMessage && (await watcherIds()).length === 1, '화면을 다시 켜면 bg 워처로 돌아옴');
-      await page.evaluate(() => { window.__azura.state.ui.mark = null; window.__azura.save(); });
       const after2 = await callsOf('BackgroundGeolocation', 'addWatcher');
       await page.evaluate(() => { window.__azura.state.settings.autoHole = false; window.__azura.save(); });
       await pushLoc((await watcherIds())[0], onC); await sleep(400);
@@ -360,7 +353,7 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
       const T4 = {lat: -17.708084, lon: 49.510368}, G4 = {lat: -17.7113541, lon: 49.5111665};
       const along = k => ({lat: T4.lat + (G4.lat - T4.lat) * k, lon: T4.lon + (G4.lon - T4.lon) * k});
       await page.evaluate(() => { const D = Date.now.bind(Date); let off = 0; window.__now0 = Date.now; Date.now = () => D() + off; window.__shift = ms => { off += ms; };
-        const s = window.__azura.state; s.ui.hole = 4; s.ui.mark = null; s.ui.holeSince = Date.now(); window.__azura.save(); window.__azura.renderPlay(); });
+        const s = window.__azura.state; s.ui.hole = 4; s.ui.holeSince = Date.now(); window.__azura.save(); window.__azura.renderPlay(); });
       const step = async (p, sec, acc) => { await page.evaluate(ms => window.__shift(ms), sec * 1000); await pushLoc((await watcherIds())[0], p, acc); };
       await step(T4, 1); await step(T4, 3); await step(T4, 3);
       ok((await said()).length === 0, '음성 안내가 꺼져 있으면 티에 서 있어도 말하지 않음');
@@ -479,31 +472,31 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     ok(near(await num('#distblock .num'), Math.round(d0), 1) && /GPS ±4 m/.test(await text('#gpsText')), `(i) 가짜 위치 → 거리 ${Math.round(d0)} m, GPS ±4 m 표시`);
     ok(I.logCount('AzuraNative first fix ±4 m') === 1, "(i) 첫 위치 → 콘솔 표식 'AzuraNative first fix ±4 m' 1회");
 
-    // (i) 여기서 측정 → 알림 권한 없이 bg 워처
-    await pushLoc(w1.id, TEE);
-    await page.locator('#measureBtn').click(); await sleep(300);
+    // (i) 코스 안에 들어옴 → 알림 권한 없이 bg 워처
+    const onC = {lat: hole1.lat - 0.002, lon: hole1.lon}, onC2 = {lat: hole1.lat - 0.0015, lon: hole1.lon};
+    await pushLoc(w1.id, onC); await sleep(300);
     const w2 = await waitFor(async () => { const a = await callsOf('BackgroundGeolocation', 'addWatcher'); return a.length >= 2 ? a[1] : null; });
-    ok(!!w2 && typeof w2.options.backgroundMessage === 'string' && w2.options.backgroundMessage.length > 0, `(i) 측정 중 워처는 backgroundMessage 있음(iOS 백그라운드 위치) ${w2 ? JSON.stringify(w2.options) : ''}`);
-    ok((await I.calls()).filter(c => c.plugin === 'LocalNotifications').length === 0, '(i) 측정 시작 때 LocalNotifications 호출 없음(권한 창 안 뜸)');
+    ok(!!w2 && typeof w2.options.backgroundMessage === 'string' && w2.options.backgroundMessage.length > 0, `(i) 코스 안 워처는 backgroundMessage 있음(iOS 백그라운드 위치) ${w2 ? JSON.stringify(w2.options) : ''}`);
+    ok((await I.calls()).filter(c => c.plugin === 'LocalNotifications').length === 0, '(i) bg 워처로 바뀔 때 LocalNotifications 호출 없음(권한 창 안 뜸)');
     const rm = await callsOf('BackgroundGeolocation', 'removeWatcher');
     ok(rm.length === 1 && rm[0].options.id === w1.id && (await watcherIds()).join() === (w2 ? w2.id : ''), `(i) fg 워처(${w1.id}) removeWatcher, 활성 워처 1개(bg)`);
-    await pushLoc(w2.id, P2); await sleep(300);
-    const d1 = await I.hav(TEE, P2);
-    await page.locator('#saveBtn').click(); await sleep(200); await page.getByRole('button', {name: '드라이버', exact: true}).click(); await sleep(300);
-    ok((await text('#last')) === `직전 저장 드라이버 ${Math.round(d1)} m`, `(i) bg 워처 위치로 측정 저장: 직전 저장 드라이버 ${Math.round(d1)} m`);
+    await pushLoc(w2.id, onC2); await sleep(300);
+    const d1 = await I.hav(onC2, hole1);
+    ok(near(await num('#distblock .num'), Math.round(d1), 1), `(i) bg 워처 위치로 그린까지 ${Math.round(d1)} m 표시`);
+    await page.locator('#unitBtn').click(); await page.locator('#unitBtn').click();   // 저장 두 번(m → yd → m)
 
     // (i) 뒤로 가기 리스너 없음, pause 리스너는 있음
     const listen = (await I.calls()).filter(c => c.plugin === 'App' && c.method === 'addListener').map(c => c.options && c.options.eventName);
     ok(!listen.includes('backButton') && !(await page.evaluate(() => 'App:backButton' in window.__listeners)), `(i) App.addListener('backButton') 미등록 (등록된 이벤트: ${listen.join(', ')})`);
     ok(listen.includes('pause') && await page.evaluate(() => typeof window.__listeners['App:pause'] === 'function'), "(ii) App.addListener('pause') 등록됨(미러 즉시 기록용)");
 
-    // (ii)/(vi) 라운드 시작 저장 → 0.8초 디바운스 뒤 미러 writeFile({path, directory: DATA, encoding: utf8, data: localStorage 값})
+    // (ii)/(vi) 저장 → 0.8초 디바운스 뒤 미러 writeFile({path, directory: DATA, encoding: utf8, data: localStorage 값})
     await waitFor(async () => (await I.mirrorWrites()).length >= 1, 3000); await sleep(1000);
     const mw = await I.mirrorWrites(), lv = await I.local();
     const m0 = mw.length ? mw[mw.length - 1].options : {};
     ok(mw.length >= 1 && Object.keys(m0).sort().join() === 'data,directory,encoding,path' && m0.path === 'azura-state.json' && m0.directory === 'DATA' && m0.encoding === 'utf8',
       `(ii) 저장 뒤 미러 writeFile 옵션 {path:'azura-state.json', directory:'DATA', encoding:'utf8', data} (${mw.length}회)`);
-    ok(m0.data === lv && JSON.parse(lv).rounds.length === 1 && (await I.mirrorFile()) === lv, '(ii)/(vi) 미러 data = localStorage 값(라운드 1개 포함), 가짜 파일에도 같은 값');
+    ok(m0.data === lv && JSON.parse(lv).settings.units === 'm' && (await I.mirrorFile()) === lv, '(ii)/(vi) 미러 data = localStorage 값, 가짜 파일에도 같은 값');
     ok(mw.length <= 2, `(ii) 탭 두 번에 여러 번 저장해도 디바운스로 미러 쓰기는 ${mw.length}회`);
 
     // (ii) 디바운스: 연달아 3번 저장 → 0.3초엔 없음, 1.3초엔 마지막 값으로 정확히 1회
@@ -567,19 +560,16 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     const mwF = await I.mirrorWrites();
     ok(mwF.length === nBefore + 2 && mwF[mwF.length - 1].options.data === await I.local() && (await I.mirrorFile()) === await I.local(), '(f) 실패한 값은 들고 있다가 다음 App pause에서 다시 써서 미러 = localStorage');
 
-    // 홀을 넘기면 기준점이 티로 돌아가 측정이 끝난다(코스 밖이라 fg 워처). 다시 측정을 시작해 bg 워처를 만든다
-    ok((await page.evaluate(() => window.__azura.state.ui.mark)) === null && !('backgroundMessage' in (await callsOf('BackgroundGeolocation', 'addWatcher')).slice(-1)[0].options), '홀을 넘기면 측정 끝 → 기준점 없음, fg 워처');
-    await pushLoc((await watcherIds())[0], P2); await sleep(200);
-    await page.locator('#measureBtn').click(); await sleep(400);
+    // 홀을 넘겨도 코스 안이면 bg 워처는 그대로다
     const wB = {id: (await watcherIds())[0]};
-    ok((await watcherIds()).length === 1 && !!(await callsOf('BackgroundGeolocation', 'addWatcher')).slice(-1)[0].options.backgroundMessage, '다시 측정 → bg 워처 1개');
+    ok((await watcherIds()).length === 1 && wB.id === w2.id && !!(await callsOf('BackgroundGeolocation', 'addWatcher')).slice(-1)[0].options.backgroundMessage, '홀을 넘겨도 같은 bg 워처 1개');
     // iOS 위치 오류: 일시 오류는 워처를 버리지 않고(플러그인이 계속 위치를 보냄) 다음 위치로 회복
     const a0 = await count('BackgroundGeolocation', 'addWatcher'), r0 = await count('BackgroundGeolocation', 'removeWatcher');
     await pushErr(wB.id, {message: 'The operation couldn’t be completed. (kCLErrorDomain error 2.)'}); await sleep(300);
     ok(/GPS 신호 없음/.test(await text('#gpsText')), `iOS 일시 위치 오류 → 상태줄 'GPS 신호 없음' (${await text('#gpsText')})`);
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await sleep(300);   // app.js가 startGeo를 다시 불러도
     ok((await count('BackgroundGeolocation', 'addWatcher')) === a0 && (await count('BackgroundGeolocation', 'removeWatcher')) === r0 && (await watcherIds()).join() === wB.id, 'iOS 일시 오류 → 같은 bg 워처 유지(새로 만들거나 지우지 않음)');
-    await pushLoc(wB.id, P2, 5); await sleep(300);
+    await pushLoc(wB.id, onC2, 5); await sleep(300);
     ok(/^GPS ±5 m/.test(await text('#gpsText')), `iOS 같은 워처의 다음 위치로 회복 (${await text('#gpsText')})`);
     // 권한 거부: 플러그인 메시지 'Permission denied.' → 설정 열기 토스트, 워처 유지(권한이 바뀌면 플러그인이 다시 시작)
     await pushErr(wB.id, {code: 'NOT_AUTHORIZED', message: 'Permission denied.'}); await sleep(300);
@@ -588,11 +578,11 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     ok((await count('BackgroundGeolocation', 'openSettings')) === 1 && (await watcherIds()).join() === wB.id, "iOS '설정 열기' → openSettings, 워처 유지");
 
     // iOS 내보내기: 캐시에 쓰고 공유 시트
-    await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '측정 기록', exact: true}).click(); await sleep(300);
-    await page.locator('#roundsBody .card').getByRole('button', {name: 'CSV', exact: true}).click(); await sleep(400);
+    await page.locator('#menuBtn').click(); await page.getByRole('button', {name: '설정', exact: true}).click(); await sleep(300);
+    await page.locator('#bkBtn').click(); await sleep(400);
     const wfI = (await callsOf('Filesystem', 'writeFile')).filter(c => c.options.directory === 'CACHE'), shI = await callsOf('Share', 'share');
-    ok(wfI.length === 1 && /^azura_round_.*\.csv$/.test(wfI[0].options.path) && shI.length === 1 && shI[0].options.files[0] === 'file:///cache/' + wfI[0].options.path, 'iOS CSV 내보내기 → writeFile(CACHE) → Share.share(files)');
-    await page.locator('#s-rounds [data-nav="play"]').click(); await sleep(200);
+    ok(wfI.length === 1 && /^azura_backup_.*\.json$/.test(wfI[0].options.path) && shI.length === 1 && shI[0].options.files[0] === 'file:///cache/' + wfI[0].options.path, 'iOS 백업 내보내기 → writeFile(CACHE) → Share.share(files)');
+    await page.locator('#s-settings [data-nav="play"]').click(); await sleep(200);
 
     // (i) 콘솔 표식은 끝까지 각각 정확히 한 번 (위치 여러 번, 워처 교체 뒤에도)
     ok(I.logCount('AzuraNative ready ios') === 1 && I.logs.filter(m => m.text.startsWith('AzuraNative ready')).length === 1, "(i) 'AzuraNative ready ios' 정확히 1회");
@@ -609,7 +599,7 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     await sleep(200);
     await page.locator('#menuBtn').click(); await sleep(200);
     const sa = await page.evaluate(() => {
-      const b = getComputedStyle(document.body), act = document.querySelector('#s-play .actions').getBoundingClientRect(), top = document.querySelector('#s-play .topbar').getBoundingClientRect();
+      const b = getComputedStyle(document.body), act = document.querySelector('#s-play .content').getBoundingClientRect(), top = document.querySelector('#s-play .topbar').getBoundingClientRect();
       const sheet = document.querySelector('#modal .sheet').getBoundingClientRect();
       return {pt: b.paddingTop, pb: b.paddingBottom, toast: getComputedStyle(document.getElementById('toast')).bottom, modal: getComputedStyle(document.getElementById('modal')).paddingBottom,
         topbar: Math.round(top.top), actions: Math.round(act.bottom), sheet: Math.round(sheet.bottom), h: innerHeight, scroll: document.documentElement.scrollHeight};
@@ -618,7 +608,7 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     if (!insetOk) console.log('SKIP  (vii) inset 배치 검사: 이 Chromium에는 Emulation.setSafeAreaInsetsOverride가 없음 (www/index.html 스타일 검사는 아래에서 따로 함)');
     else {
       ok(sa.pt === '47px' && sa.pb === '34px' && sa.topbar === 47 && sa.actions === sa.h - 34 && sa.scroll === sa.h,
-        `(vii) inset(위 47, 아래 34): body 패딩, 상단바는 노치 아래, 하단 버튼은 홈 바 위, 세로 스크롤 없음 ${JSON.stringify(sa)}`);
+        `(vii) inset(위 47, 아래 34): body 패딩, 상단바는 노치 아래, 화면 내용은 홈 바 위, 세로 스크롤 없음 ${JSON.stringify(sa)}`);
       ok(sa.toast === '124px' && sa.modal === '46px' && sa.sheet === sa.h - 46, `(vii) 토스트 bottom 90+34=124px, 창 아래 여백 12+34=46px`);
     }
     ok(I.errors.length === 0, `iOS 페이지 오류 없음 ${I.errors.length ? JSON.stringify(I.errors) : ''}`);
@@ -636,9 +626,7 @@ const LOCAL_B = JSON.stringify({schema: 1, settings: {units: 'm', keepAwake: fal
     const st = await R.stateSummary();
     ok(st.local === MIRROR_A, '(iii) 미러 내용이 그대로 localStorage에 들어감');
     ok(st.units === 'yd' && (await R.text('#unitBtn')) === 'yd' && (await R.text('#holeBtn')).startsWith('3번홀'), `(iii) 화면에 미러 데이터: 단위 yd, 3번홀 (${await R.text('#unitBtn')}, ${await R.text('#holeBtn')})`);
-    await R.page.locator('#menuBtn').click(); await R.page.getByRole('button', {name: '측정 기록', exact: true}).click(); await sleep(300);
-    ok(st.roundIds === 'mirror-round' && (await R.page.locator('#roundsBody .card').count()) === 1 && /2026-10-01/.test(await R.text('#roundsBody .card')), `(iii) 라운드 기록 화면에 미러의 라운드 1개 (${st.roundIds})`);
-    await R.page.locator('#s-rounds [data-nav="play"]').click(); await sleep(150);
+    ok(st.roundIds === 'mirror-round', `(iii) 미러에 있던 예전 기록도 그대로 남음 (${st.roundIds})`);
     const log = await R.plog();
     ok(readsIn(log) === 1 && writesIn(log) === 0 && (await R.mirrorFile()) === MIRROR_A, `(iii) 미러는 첫 로드에서 한 번만 읽고, 복원하면서 쓰지 않음 (읽기 ${readsIn(log)}, 쓰기 ${writesIn(log)})`);
     const added1 = log.filter(x => x.load === 1 && x.op === 'addWatcher').length;

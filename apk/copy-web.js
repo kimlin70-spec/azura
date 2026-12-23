@@ -20,6 +20,7 @@ html = html.replace(tag, () => '<script src="./capacitor.js"></script>\n<script 
 const safeArea = '<style id="native-safe-area">\n' +
   'body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}\n' +
   '#toast{bottom:calc(90px + env(safe-area-inset-bottom))}\n' +
+  '#holemap{inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}\n' +
   '#modal{padding-bottom:calc(12px + env(safe-area-inset-bottom))}\n' +
   '</style>\n';
 if (!html.includes('</head>')) throw new Error('index.html에서 </head>를 찾지 못했습니다');

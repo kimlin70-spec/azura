@@ -179,7 +179,7 @@
           if (!loc || cb.onFix == null) return;
           const acc = loc.accuracy == null ? 99 : loc.accuracy;
           if (!firstFix) { firstFix = true; console.log('AzuraNative first fix ±' + Math.round(acc) + ' m'); }
-          cb.onFix({coords: {latitude: loc.latitude, longitude: loc.longitude, accuracy: acc}, timestamp: loc.time || Date.now()});
+          cb.onFix({coords: {latitude: loc.latitude, longitude: loc.longitude, accuracy: acc, speed: loc.speed}, timestamp: loc.time ?? Date.now(), simulated: !!loc.simulated});
         });
         if (myGen !== gen) { BG.removeWatcher({id}).catch(() => {}); return null; } // 시작 중에 다른 start/stop이 와서 밀려남
         return id;
@@ -244,7 +244,7 @@
     const sl = document.getElementById('sleep');
     if (sl && !sl.hidden) return;                       // 절전 화면(터치 잠금) 중에는 뒤로 가기도 막는다
     const hm = document.getElementById('holemap');
-    if (hm && !hm.hidden) { hm.click(); return; }
+    if (hm && !hm.hidden) { hm.querySelector('[data-close]')?.click(); return; }
     const active = document.querySelector('.screen.active');
     if (active && active.id !== 's-play' && typeof window.nav === 'function') { window.nav('play'); return; }
     App.minimizeApp().catch(() => {});

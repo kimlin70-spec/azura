@@ -123,6 +123,8 @@ module.exports = async function courseTests(browser, base, ok) {
   }
   await page.locator('.mapGrid [data-hole="12"]').click();
   await check(() => !mapTarget && state.ui.hole===4 && mapView===12, '미리보기는 목표를 지우고 플레이 홀을 유지');
+  await page.setViewportSize({width:320, height:568});
+  ok(await page.locator('[data-current]').isVisible(), '작은 화면에서 현재 홀 복귀 버튼 표시');
   await page.locator('[data-current]').click();
   await check(() => mapView===null && state.ui.hole===4, '현재 홀 복귀');
   ok(!errors.length, '추가 검증 중 페이지 오류 없음 '+errors.join(', '));
